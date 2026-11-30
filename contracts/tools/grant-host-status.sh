@@ -69,6 +69,11 @@ if [ -n "$d" ]; then
   echo "ctr_status=${d%%|*}"; rest="${d#*|}"; sa="${rest%%|*}"; echo "ctr_since=$(date -d "$sa" +%s 2>/dev/null)"
   rest="${rest#*|}"; echo "ctr_restarts=${rest%%|*}"; echo "ctr_exit=${rest#*|}"
 else echo "ctr_status=none"; fi
+R="${V#/mnt/pilot_}"; R="${R%_data}"
+case "$R" in orderkeeper) P=ORDER_KEEPER;; dlmmkeeper) P=DLMM_KEEPER;; *) P=OPERATOR;; esac
+echo "alert_channel=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("alerts",{}).get("channel",""))' "$V/config/host.json" 2>/dev/null)"
+echo "alert_prefix=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("alerts",{}).get("prefix",""))' "$V/config/host.json" 2>/dev/null)"
+echo "alert_vars=$(grep -c -e "^${P}_ALERT_TELEGRAM_TOKEN=." -e "^${P}_ALERT_TELEGRAM_CHAT_ID=." "/etc/pilot/$R.env" 2>/dev/null)"
 echo "lastlog=$(journalctl -u "$U" -n 1 --no-pager -o short-iso 2>/dev/null | tail -1 | cut -c1-400)"
 echo "lastaction=$(journalctl -u "$U" --since '14 days ago' -r --no-pager -o short-iso 2>/dev/null | grep -m1 -E '0x[0-9a-fA-F]{64}' | cut -c1-400)"
 echo "open_alerts=$(journalctl -u "$U" --since '24 hours ago' --no-pager -o cat 2>/dev/null | grep -oE '"kind":"(new|resolved)","key":"[^"]+"' | awk -F'"' '{s[$8]=$4} END{for(k in s) if(s[k]=="new") printf "%s,",k}')"
@@ -311,6 +316,11 @@ def evaluate(role, d, chain, now):
         fl = FLOORS.get(role["name"], AVAX_FLOOR); bal = chain["avax"]
         lvl = "FAIL" if bal < fl else ("WARN" if bal < 2 * fl else "PASS")
         res.append((lvl, "wallet AVAX %.6f vs floor %.2f (2x floor %.2f)%s; nonce %d" % (bal, fl, 2 * fl, "  BELOW THE FLOOR" if lvl == "FAIL" else ("  below 2x the floor: top up" if lvl == "WARN" else ""), chain["nonce"])))
+    ch_, pf_, nv_ = d.get("alert_channel", ""), d.get("alert_prefix", ""), d.get("alert_vars", "")
+    if ch_ == "telegram" and pf_ == "[Avalanche]" and nv_ == "2":
+        res.append(("PASS", "alerts: channel telegram, prefix [Avalanche], 2 of 2 Telegram variables in the env file"))
+    else:
+        res.append(("WARN", "alerts do NOT reach Telegram as intended: channel '%s' (want telegram), prefix '%s' (want [Avalanche]), Telegram variables %s of 2 (a restage resets the channel to the committed value)" % (ch_ or "?", pf_ or "none", nv_ or "?")))
     oa = [k for k in (d.get("open_alerts") or "").split(",") if k]
     if not oa:
         res.append(("PASS", "no open alert in the journal (last 24 h)"))
