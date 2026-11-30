@@ -2,7 +2,7 @@
   "chainId": 43114,
   "network": "avalanche-c-chain-mainnet",
   "status": "enabled",
-  "statusNote": "Lending enabled and read back on chain at block 99,848,206 (9 Nov 2026): pWAVAX collateral factor 0.3, pUSDC collateral factor 0, USDC borrowing enabled, WAVAX borrowing paused, USDC supplied 250 + seed 10 = 260 USDC cash, borrow cap 200 USDC, cash floor 50 USDC. Margin 2x was enabled on chain at block 100,015,218 (11 Nov 2026, 10:32:05 UTC): see margin.status. The Pharaoh vaults are described under vault.",
+  "statusNote": "Lending enabled and read back on chain at block 99,848,206 (9 Nov 2026): pWAVAX collateral factor 0.3, pUSDC collateral factor 0, USDC borrowing enabled, WAVAX borrowing paused, USDC supplied 250 + seed 10 = 260 USDC cash, borrow cap 200 USDC, cash floor 50 USDC. Margin 2x was enabled on chain at block 100,015,218 (11 Nov 2026, 10:32:05 UTC): see margin.status. The Pharaoh vaults are described under vault. UPDATE 26 Nov 2026: the bpPHAR-USDC vault-share market is listed and live (CF 0.5, supply open, not borrowable) under lending.markets; the controller's oracle is now the share-oracle wrapper (lending.shareOracleWrapper); the DLMM vault is under vault.dlmmVault with deposit cap 200 USDC. pUSDC borrow cap stays 200 USDC (shared with margin and with borrowing against the share market).",
   "commit": "4bfb1549",
   "deployBlock": 99846691,
   "lastDeployBlock": 99846919,
@@ -16,8 +16,8 @@
     "controller": "0xbE938cD7C25E0E4d0604Fa3F9f0a8b5b67b3D51A",
     "controllerNote": "Unitroller proxy; call the controller ABI (PeridottrollerAvalanche) on this address",
     "controllerImplementation": "0x4419aD340b3a4cf71303C7247dDA3AfF9BF41Ad6",
-    "oracle": "0x7BAB5406Cb4929f9b9492e1b2a43b65BF93AaFC0",
-    "oracleNote": "GuardedAvalanchePriceOracle; the controller's oracle",
+    "oracle": "0x939520DC0e93b23AD82aB123c728beBfD2979b1B",
+    "oracleNote": "PharaohDlmmShareOracle v3 (the controller's oracle since the 23 Nov 2026 ceremony, T1): identity for pWAVAX/pUSDC (forwards to guardedOracle) and for the margin surface; prices the DLMM share market. Ownerless, no setter.",
     "sourceOracle": "0x74eB16D81fD3B484C97ECddcdBd4Cf644016c84f",
     "sourceOracleNote": "AvalanchePriceOracle (Chainlink feeds), owner = admin",
     "interestRateModel": "0xe5a82bF40b493cf37C06851A934370F3f0896263",
@@ -35,11 +35,32 @@
         "underlying": "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E",
         "underlyingSymbol": "USDC",
         "underlyingDecimals": 6
+      },
+      "bpPHAR-USDC": {
+        "address": "0x696Cd6f727cD3D35DB22044b12cD2ffB41c6a667",
+        "underlying": "0x278B1b625C74B1926C5F989ddE601f3C5Ba27f7D",
+        "underlyingSymbol": "Peridot Pharaoh DLMM USDC/USDt vault share (ERC-4626)",
+        "underlyingDecimals": 6,
+        "kind": "vault-share collateral market (not borrowable: borrow cap 1, borrow paused)",
+        "collateralFactor": "0.5",
+        "supplyOpen": true,
+        "pTokenDelegate": "0xE55bFCD921d1D810EEd73B0BFfD282B3090F87B5",
+        "priceSource": "lending.shareOracleWrapper",
+        "listedNote": "Listed, seeded (1 share, pTokens to 0x\u2026dEaD), supply opened and CF raised to 0.5 on 26 Nov 2026 (T10 tx 0xa04b3ed0247890e5aaac6ae61bf3425c65d751a462f3db5879938eed4978f724, block 101,462,647). Read live: markets(address).collateralFactorMantissa, mintGuardianPaused(address). The user must enterMarkets([market]) to use it as collateral."
       }
     },
     "chainlinkFeeds": {
       "AVAX_USD": "0x0A77230d17318075983913bC2145DB16C7366156",
       "USDC_USD": "0xF096872672F44d6EBA71458D74fe67F9a77a23B9"
+    },
+    "guardedOracle": "0x7BAB5406Cb4929f9b9492e1b2a43b65BF93AaFC0",
+    "guardedOracleNote": "GuardedAvalanchePriceOracle: the previous controller oracle, now the wrapper's base oracle. Rollback target (clean only while no account has entered the share market).",
+    "shareOracleWrapper": {
+      "address": "0x939520DC0e93b23AD82aB123c728beBfD2979b1B",
+      "abi": "avalanche-pilot-abis/PharaohDlmmShareOracle.json",
+      "read": "shareState() returns (liveAssetsPerShare, storedAssetsPerShare, storedAt, usingFallback, fallbackSecondsLeft); getShareUsdPrice() (1e18 per share)",
+      "fallback": "vault feed (USDC/USD or USDT/USD) stale: last good value x 97% x live USDC price for up to 24 h after the last poke(), then 0; any other vault failure prices 0 at once. 0 freezes borrow/withdraw/liquidation for every account that entered the share market, in every market (PRICE_ERROR 13); repay works.",
+      "poke": "permissionless; op1 pokes every 6 h (explicit gas limit 400,000; needs about 150-170k)"
     }
   },
   "margin": {
@@ -381,7 +402,16 @@
     "r3Base": "0x8f6632E2Db9f333466E83d5fEBDE54EBff81D60a",
     "r3Extension": "0x92bBeec3e2F95A64494e92638420654400467F4a",
     "previousExtension": "0x165E1f072e7bEeDf94f14F732838354cA20bA45d",
-    "rebalancerWalletPlanned": "0x70f341B85222cF2E590E40d596DdBD7bF0a3ddB9"
+    "rebalancerWalletPlanned": "0x70f341B85222cF2E590E40d596DdBD7bF0a3ddB9",
+    "dlmmVault": {
+      "proxy": "0x278B1b625C74B1926C5F989ddE601f3C5Ba27f7D",
+      "safe": "0x80f4207e0810EA2C39B6C8387E5ffC6FF34dfB12",
+      "asset": "USDC",
+      "shareDecimals": 6,
+      "depositCapUnits": "200000000",
+      "depositCapNote": "reopened to 200 USDC by Safe tx 0x2bf996fa8f7d2770dbce54734781986070ca375d6998d48cdb55458f5d05c017 (block 101,462,715, 26 Nov 2026); raise when the grant deposit arrives",
+      "rewards": "PHAR via the off-chain distributor (see avalanche-dlmm-vault-frontend-handoff.md on feat/dlmm-rewards-boosted)"
+    }
   },
   "pilotParameters": {
     "source": "contracts/ceremony/pilot-pw30.env (public values only; amounts are raw units: WAVAX 18 decimals, USDC 6 decimals, mantissas 1e18)",

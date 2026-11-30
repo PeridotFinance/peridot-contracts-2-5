@@ -1,5 +1,23 @@
 # Avalanche pilot: frontend handoff for the two lending markets (pWAVAX, pUSDC) and the two Pharaoh vaults
 
+**UPDATE 26 Nov 2026: a third lending market is live, bpPHAR-USDC (underlying = the Pharaoh DLMM USDC/USDt vault share; collateral only, not borrowable), and the controller's oracle is now the share-price wrapper. Addresses, flow, pricing states and limits: `avalanche-bp-dlmm-market-frontend.md`; machine-readable: `avalanche-pilot-addresses.json` (`lending.markets["bpPHAR-USDC"]`, `lending.shareOracleWrapper`, `vault.dlmmVault`) and `avalanche-pilot-abis/PharaohDlmmShareOracle.json`. The sections below describe pWAVAX, pUSDC and the two Pharaoh vaults as of 9 Nov 2026 and are otherwise unchanged.**
+
+## Addresses added on 26 Nov 2026 (bpPHAR-USDC market)
+
+| Item | Address |
+|---|---|
+| bpPHAR-USDC market (pToken, PErc20Delegator) | `0x696Cd6f727cD3D35DB22044b12cD2ffB41c6a667` |
+| Share-price oracle wrapper v3 (the controller's `oracle()`) | `0x939520DC0e93b23AD82aB123c728beBfD2979b1B` |
+| pToken delegate | `0xE55bFCD921d1D810EEd73B0BFfD282B3090F87B5` |
+| Underlying: Pharaoh DLMM USDC/USDt vault (ERC-4626, 6 decimals) | `0x278B1b625C74B1926C5F989ddE601f3C5Ba27f7D` |
+| Vault owner Safe (1-of-1) | `0x80f4207e0810EA2C39B6C8387E5ffC6FF34dfB12` |
+| Controller (Unitroller) | `0xbE938cD7C25E0E4d0604Fa3F9f0a8b5b67b3D51A` |
+| pUSDC / pWAVAX | `0x0f7849CD9E54ffb027aacaEec82007cca9470098` / `0x12f1F4Fc057a76f473B781ce2Fa88E55ef8581B1` |
+| Previous oracle (wrapper's base oracle, rollback target) | `0x7BAB5406Cb4929f9b9492e1b2a43b65BF93AaFC0` |
+| Operators: op1 (poker) / op2 / treasury keeper | `0xA7640fc537E2172eD6c4b4A809C9456AbD60fbF4` / `0xfbb137eBcBb0F7eb2Ba70F59ff0be9B0A0c5125d` / `0xaF0FAcd12A02b5b030eC7C3bf5dE0726C828935D` |
+| Admin / pause guardian / sole signer (Ledger) | `0x064eFE76812F5f18Bd1aA9708739Fb33C810B2dD` |
+(Deployed 23 Nov 2026 08:58 UTC by the throwaway deployer; sources pinned to commit e89d6e08, sha256 74d7bcb6…1176; verify-deployed and `verify-listing live 4` pass. Same values in `avalanche-pilot-addresses.json`.)
+
 Audience: the frontend engineer who lists the two lending markets and the two Pharaoh vaults on Avalanche C-Chain mainnet. Companion to `avalanche-pilot-frontend-notes.md` (screen wording, exit-cost text, vault and margin notes: read it, it is not repeated here). **Lending (sections 1 to 3) and the two vaults (section 4) are live; margin 2x is not (section 4c).**
 
 Sources of truth: `avalanche-pilot-addresses.json` (status `enabled`; the `vault` block for the vaults), ABIs in `avalanche-pilot-abis/` (`PharaohLiquidityVaultR3.json` for the vaults), parameters in `contracts/ceremony/pilot-pw30.env` (CAP = 200).
