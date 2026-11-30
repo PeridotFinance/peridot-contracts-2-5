@@ -1,0 +1,120 @@
+# Range take-profit: mainnet upgrade ceremony (DRAFT, its own ceremony, after the tester window)
+
+**STATUS: DRAFT. Nothing in this document has been run, signed, deployed or sent on any real network.** It is the ceremony that rehearsal 6 executes on a fork (`contracts/range-tp/test/RangeUpgradeScenarios.sol`, `RangeUpgradeMirrorFork.t.sol`, `RangeUpgradeRehearsal6.t.sol`). The exact commands, in order, with the signer of each, are in `avalanche-range-take-profit-ceremony-commands-DRAFT.md`. The product, the tests and the open risks are in `avalanche-range-take-profit.md`. Pin values that do not exist yet are marked **TO BE FILLED**; they come from a committed final source, never from the working tree.
+
+## 0. What the ceremony does, in plain words
+
+It upgrades four of the live margin proxies to range-aware implementations and adds three new contracts. After it, an owner of a 2x WAVAX long can place the collateral into a ladder of Pharaoh bands above the market (preset 4: 70 %, 20 %, 10 % of the position at +1 %, +3 %, +5 %) and a keeper finalises the bands the market has traded through. Any close or liquidation of a position that still has bands first takes the remaining bands back into the position and then closes (decision 2). Margin keeps working exactly as before for every position without a band; the old positions, orders and balances are not touched (checked slot by slot, `avalanche-range-take-profit.md` section 4).
+
+Not in this ceremony: the order keeper, the operators and the frontend need no change to keep working (section 9 lists what they must tolerate). The range keeper (`range-tp-keeper/`) is a separate, later host job.
+
+## 1. The contracts (mainnet, chain 43114)
+
+Live, upgraded in place (proxy address unchanged, owner of every ProxyAdmin is the Ledger `0x064eFE76812F5f18Bd1aA9708739Fb33C810B2dD`, read back from chain on 30 Nov 2026 at block 101,802,665):
+
+| contract | proxy | ProxyAdmin | live implementation (rollback target) | `_initialized` now | the init call of this upgrade |
+|---|---|---|---|---|---|
+| executor | `0x445D51c8A684139e0Ec215C3Ed827D94Ee8b53af` | `0x5c82dDF8DbB64Fbd9b4D8f81848e34A829aeD514` | `0xc62dF326F43AAc75fDc2Bb5FC9658C8da17736f0` | 2 | `initializeRange(custodian, adapterV2)` (reinitializer 3) |
+| risk engine | `0xE022c90DB98ea8B1615c5B422Cbf46878B76a470` | `0x632eFea26E42ae95f3a6b71E622cE3AbCb6a1E2e` | `0x98B5d2b3cFC88C2a9228d4036E7938F843F714E2` | 1 | `initializeRangeCustodian(custodian)` (reinitializer 2) |
+| liquidator | `0xaB9B345A32a338B15C2Bde6EFB0B42CDDFee3578` | `0x95B32444D03262F0AEc106f3B74101Fe5Ac3Ff39` | `0xb819F206607D448b0768081Af60bF11F0cE61B37` | 1 | `initializeRangeCustodian(custodian)` (reinitializer 2) |
+| order registry | `0x4676C8Cf50CEd18683d255faEC4DaA882cbef440` | `0xCd313165f45E47ef4124ab86A314DE9B78c5A068` | `0xA744A226C9C29586Dd949BE5d53f0D0dD503a7D3` | 1 | `initializeV2(adapterV2)` (reinitializer 2) |
+
+Why the registry is in the list although the brief named three engine contracts and the close adapter: the registry stores its adapter in a plain variable that only `initialize` sets, and it has no setter (`MarginOrderRegistry.sol`, slot 0). The live close adapter `0x669715b4fcb5731554fF79C67931DC4f821A9de8` has an immutable and cannot be changed, so a range-aware adapter (adapter v2) cannot take its place unless the registry is re-pointed, and the registry can only be re-pointed by an upgrade with an init call. Adapter v2 is needed because adapter v1 computes the order's minimum output from the account's pWAVAX balance BEFORE the executor's unwind, which is near zero while the collateral sits in a band (measured: with the pre-unwind debt as the minimum, a stop-loss on a half-converted ladder reverts, `test_75`).
+
+New, deployed by a throwaway deployer, wired by the Ledger:
+
+| contract | what | constructor / init |
+|---|---|---|
+| range custodian implementation | `RangeTakeProfit` | none (initializers disabled) |
+| range custodian proxy | `TransparentUpgradeableProxy`; creates its own ProxyAdmin, owner = the Ledger | `initialize(...)` in the constructor: executor, risk engine, Pharaoh position manager `0x0B4478e810D48B5882D4019D435A2f864Bab4F39`, pool `0xf01449C0bA930B6e2CaCA3DEF3CCBd7a3E589534`, **oracle `0x7BAB5406Cb4929f9b9492e1b2a43b65BF93AaFC0`**, config, registry, WAVAX, USDC, admin = the Ledger, reward tokens PHAR `0x13A466998Ce03Db73aBc2d4DF3bBD845Ed1f28E7` and xPHAR `0xE8164Ea89665DAb7a553e667F81F30CfDA736B9A` |
+| executor, risk engine, liquidator, registry implementations | the range-aware copies in `contracts/range-tp/src/engine/` | none |
+| close adapter v2 | `AvalancheMarginCloseAdapter` with a custodian | executor, registry proxy, oracle `0x7BAB...`, quoter `0x066328FDCB526F57E69b2Ee2C196dE7a8465023E`, config `0x5d59C647CC4bD6C05b4E9205c23062d490699631`, custodian |
+
+**The oracle.** The risk engine, the quoter and the live adapter all read `0x7BAB5406Cb4929f9b9492e1b2a43b65BF93AaFC0` directly (read from chain: `riskEngine.oracle()`, `quoter.oracle()`, `adapter.oracle()`, block 101,802,665). The lending controller's `oracle()` is the share-oracle wrapper `0x939520DC0e93b23AD82aB123c728beBfD2979b1B` (it forwards to `0x7BAB...` for pWAVAX and pUSDC). **Margin does not use the wrapper, and its pass-through does not matter to margin:** read from `Peridottroller.sol`, a margin account is an `isolatedMarginAccounts` entry, for which `borrowAllowed`, `redeemAllowed` and `transferAllowed` are decided by the risk-engine hook (lines 303 to 310, 416 to 422, 689 to 695) and `liquidateBorrowAllowed` and `seizeAllowed` refuse the account outright (lines 542 and 628), so the controller never prices a margin account with its own oracle. The custodian is initialised with `0x7BAB...`, the same oracle as the risk engine, so its valuation of a band equals the risk engine's. (The share-oracle ceremony's own rehearsals, "B1" and "B1m" of fork run 4, tested that margin keeps working after the swap; they were not re-read today.)
+
+## 2. Pins (TO BE FILLED from a committed final source)
+
+| pin | value |
+|---|---|
+| git commit of the final source | **TO BE FILLED** (`git rev-parse HEAD` after the lead commits `contracts/range-tp/src/` and the scripts) |
+| sources sha256 | **TO BE FILLED** (command in the commands file, step B1) |
+| runtime sizes (bytes, EIP-170 limit 24,576) | measured 30 Nov 2026 on the working tree, **TO BE CONFIRMED on the commit**: custodian 22,649; executor 24,211; risk engine 17,979; liquidator 18,739; registry 6,957; adapter v2 5,089 |
+| Foundry profile | `contracts/range-tp/foundry.toml` (solc 0.8.35, cancun, via-IR, optimizer runs 1, `bytecode_hash = none`) |
+| rehearsal 6 | the log path and fork block of the user's run: **TO BE FILLED** |
+
+The live implementations were built with the default metadata hash; the new ones with `bytecode_hash = none`. This is why a byte comparison of new against old must exclude the metadata trailer (the old five implementations were compared that way against a build of the committed originals on 30 Nov 2026: equal).
+
+## 3. Gates (nothing in section 5 starts until all are true)
+
+- **G0** The tester window is over. This ceremony is its own session, never during the window.
+- **G1** The final source is committed; the pin step prints the commit, the sha256 and the sizes of section 2, and they equal what this document says.
+- **G2** Rehearsal 6 passed on the user's own endpoint (`contracts/range-tp/rehearsal6.sh`, which logs to `/Users/joshua/Peridot/.scratch/range-tp-run6/` and exits 42 on a rate limit), and the log shows 0 failures. A rehearsal on a rate-limited endpoint is not a pass.
+- **G3** The order keeper is running and idle-healthy (`grant-host-status.sh`), the operators op1 and op2 are healthy, and the keeper and the operators are told that margin contracts change (nothing to deploy for them, section 9).
+- **G4** No position is in the zone where a stop-loss or a liquidation could trigger during the minutes between T3 and T4 (section 6). Check every ACTIVE position (`executor.nextPositionId`, then `positions(id)`) and every OPEN order (`registry.nextOrderId`, then `getOrder`); at the time of writing there is no active position and no open order (positions 1 and 2 CLOSED; orders 1 to 4 EXECUTED or CANCELLED; `nextPositionId` 3, `nextOrderId` 5, block 101,802,665). If there are positions, either wait or accept that an order execution in the window reverts and is retried.
+- **G5** The deployer is funded; the Ledger has AVAX for six transactions.
+- **G6** No fork job is running (the shared lock `/tmp/pilot-fork.lock`).
+
+## 4. Stage 0: pin, rehearsal evidence, deploy (nothing is wired; nothing live changes)
+
+1. Pin the source (commit, sha256, sizes). Stop on any difference from section 2.
+2. Throwaway deployer keystore; fund it from the Ledger (a plain transfer).
+3. Deploy with `contracts/range-tp/script/DeployRangeStage1.s.sol` (compiled, **never executed**: its first run is rehearsal 6 `test_05`) under the deployer (its `broadcast/` folder is git-ignored and may hold the endpoint: never commit it): custodian implementation, custodian proxy (with `initialize`), four new implementations, adapter v2. The script prints every address as `RANGE_*=0x...` lines; they go into `contracts/ceremony/range-addresses.env` (a new file, not committed with keys).
+4. Verify the deployment read-only (`DeployRangeStage1.s.sol` `verify()`): code sizes, the implementation slots, the ProxyAdmin owners, every constructor value, the presets, that the implementations' initializers are disabled, and that nothing live was touched (`nextPositionId`, `nextOrderId`, the four implementation slots still the old ones).
+
+State after stage 0: the new contracts exist and are unused. The live system is unchanged. The custodian refuses every order (the risk engine has no `rangeCustodian()` yet).
+
+## 5. Stage 1: the Ledger transactions T1 to T5 (each: simulate, compare the calldata with the device, sign, read back)
+
+The transactions are not atomic. The order is chosen so that every state between two transactions is safe, and the one transaction that makes an order possible comes last.
+
+| # | transaction (signer: the Ledger) | why here | effect | read-back |
+|---|---|---|---|---|
+| T1 | custodian `setUnwinders(liquidator, adapterV2)` | the custodian is dormant: it holds nothing and no contract calls it yet | the liquidator and adapter v2 may call `unwind` | `custodian.liquidator()`, `custodian.orderAdapter()` |
+| T2 | liquidator ProxyAdmin `upgradeAndCall(liquidator, newLiquidatorImpl, initializeRangeCustodian(custodian))` | from now on every liquidation calls `custodian.unwind(id)` first, which returns false when there is no order | liquidator range-aware | `cast implementation`, `rangeCustodian()`, `_initialized` slot = 2 |
+| T3 | registry ProxyAdmin `upgradeAndCall(registry, newRegistryImpl, initializeV2(adapterV2))` | the registry now sends executions to adapter v2 | **WINDOW OPENS**: adapter v2 calls `executor.closePositionFor`, which still requires adapter v1 as the order executor, so an order execution REVERTS (measured: the order stays OPEN, nothing moves, `test_12`). Owner closes and liquidations are unaffected. | `registry.adapter()` = adapter v2 |
+| T4 | executor ProxyAdmin `upgradeAndCall(executor, newExecutorImpl, initializeRange(custodian, adapterV2))` | sets the custodian and re-points the order executor to adapter v2 | **WINDOW CLOSES**: orders execute again; every close now calls `custodian.unwind(id)` first (about 14,000 gas when there is no order, measured) | `executor.rangeCustodian()`, `executor.orderExecutor()`, `_initialized` = 3 |
+| T5 | risk engine ProxyAdmin `upgradeAndCall(riskEngine, newRiskImpl, initializeRangeCustodian(custodian))` | **the enabling transaction**: until it is mined `createRangeOrder` reverts (the old risk engine has no `rangeCustodian()`) | bands are valued at the oracle in every health read; `createRangeOrder` works | `riskEngine.rangeCustodian()`, `_initialized` = 2 |
+
+T3 and T4 should be signed back to back (a Ledger confirmation each, about a minute). If the order of T3 and T4 were reversed the window would be the same length with the same effect.
+
+After T5: run the read-backs of the commands file (section G there). They are the same equalities that `RangeUpgradeScenarios._readBacks()` asserts on the fork.
+
+## 6. What is safe between the transactions (rehearsed, `test_10`, `test_12`)
+
+| state | owner close | liquidation | order execution | new range order |
+|---|---|---|---|---|
+| before T1 (stage 0 done) | works (old code) | works | works | impossible |
+| after T1, T2 | works | works (the unwind probe returns false) | works | impossible |
+| after T3 | works | works | **reverts, order stays OPEN** | impossible |
+| after T4 | works (unwind probe) | works | works (adapter v2) | impossible (risk engine not wired) |
+| after T5 | works | works | works | possible |
+
+## 7. Preset choice (before T5, optional)
+
+All four presets are enabled when the custodian is initialised (1, 2, 3 = a single band at +1 %, +3 %, +5 %; 4 = the ladder 70 / 20 / 10). The user's decision names the ladder. If only preset 4 should be offered at launch, disable 1 to 3 before T5 (Ledger, immediate, `setPreset(id, false, 0, [0,0,0], [0,0,0], [0,0,0])`, commands file section F). The fee split was removed from the custodian (the default would have been 100/0/0 anyway); there is no `setFeeSplit`.
+
+## 8. Rollback and emergency undo
+
+**8.1 The brake (immediate, no code, no delay).** `setPreset(id, false, ...)` for 1 to 4 stops every NEW order. Existing orders are untouched: finalize, owner `unwind`, close and liquidation keep working. This is the first action in any doubt.
+
+**8.2 Rolling the four implementations back** (`upgradeAndCall(proxy, oldImplementation, 0x)` through the same ProxyAdmins, order: risk engine, executor, liquidator, registry). Order: the brake (8.1), then read `activeOrders()`, then the rollback. Allowed only when `custodian.activeOrders() == 0`, because the old risk engine does not count bands: rolling back with a band in place would make that position look liquidatable and strand the band's NFTs. Rehearsed (`test_40`): after the rollback the old implementations work; a pre-upgrade stop-loss still executes (the registry and the executor keep pointing at adapter v2, which calls the dormant custodian's `unwind`, gets false, and calls the old executor); an owner closes normally. The initializers are used up, so a later re-upgrade takes empty init data and cannot change the custodian address stored in the executor or the liquidator (a new implementation would be needed). State left over, deliberately harmless: the new slots keep their values (the old code ignores them), the registry and the executor point at adapter v2, which depends on the custodian proxy being callable.
+
+**8.3 With bands in place.** The Ledger cannot force-remove a band. Each owner can cancel with `unwind`; a liquidation unwinds; any close unwinds. Wait for `activeOrders() == 0`, or ask the owners, then 8.2. This is a limit of the design: there is no admin unwind.
+
+**8.4 A broken custodian.** After this ceremony every close, every liquidation and every health read calls the custodian (the executor's unwind probe, the liquidator's unwind, the risk engine's `holdings`). A custodian that reverts on those calls would freeze margin. The custodian proxy is upgradable by the Ledger at once, without delay: the recovery is a `ProxyAdmin.upgradeAndCall(custodianProxy, fixedImplementation, 0x)` on the custodian's own ProxyAdmin. The slow path (`riskEngine.queueRangeCustodian(0)`, 24 h, refused while orders are active) exists but is not an emergency tool. Prepare a minimal "stub" implementation of the three calls the engine makes (`holdings` returning (0,0), `unwind` returning false, `activeOrders` returning 0) only if the user wants that safety net; it is not part of this draft and it would orphan any band that exists.
+
+**8.5 Window abuse.** None needed: in the T3 to T4 window nothing can be lost; an order that would have executed reverts and waits.
+
+## 9. What other hosts must tolerate
+
+- **Order keeper** (`order-keeper/`): no change needed. `registry.executeOrder` keeps its signature. A stop-loss on a position with bands costs more gas (measured 2.53M to 2.68M with 3 bands against about 1.5M without); the keeper's limit is `maxGasLimit` 4,000,000 on estimate x 1.3, so 3.29M to 3.48M passes. Its runway alert uses `gasPerExecution` 2,200,000 (measured 2,140,607 on 11 Nov), which then understates a banded execution by about 20 %: raise it to 3,000,000 in the keeper config at the same time (not changed here; `order-keeper/` is outside this work).
+- **Operators op1, op2** (`operator/`): no change needed. `liquidateFunded` has the same ABI. They plan from `riskEngine.getMetrics` (bands counted at the oracle) and the stored debt, then simulate and send with estimate x 1.3 and no fixed cap: a liquidation with 3 bands measured 1.59M to 1.81M gas. If the unwind repays the whole debt from a crossed band, the call reverts as a whole with `LiquidationError(10)` (nothing to liquidate; the bands stay) or, when the position is healthy after the unwind, with "RiskEngine: healthy"; the operator logs a failed simulation and applies its cooldown. That is correct behaviour, not a fault.
+- **Frontend**: the margin ABIs gain functions (no function removed from the executor except `initializeOrderExecutor`, which was dead on the live proxy). New ABIs: custodian, and the executor, risk engine, liquidator and registry additions. Text for the product is in `avalanche-range-take-profit.md` section 12.
+
+## 10. Open questions for the user before the ceremony is scheduled
+
+1. Offer preset 4 only at launch (section 7)?
+2. A stub implementation for the custodian as a safety net (8.4)?
+3. Raise the order keeper's `gasPerExecution` (section 9)?
+4. Who runs the range keeper, on which host and wallet (a later job; fee cap 60 gwei default)? Without it nothing is finalised.
+5. The deployer's gas (estimate: about 22 million gas for the deployments, to be replaced by the figure the deploy script's simulation prints).
