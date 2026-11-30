@@ -31,6 +31,9 @@ SSH_BIN = os.environ.get("SSH_BIN", "ssh")
 KEY = os.environ.get("PILOT_SSH_KEY", os.path.expanduser("~/.ssh/peridot-pilot_ed25519"))
 CHAIN_RPC = os.environ.get("CHAIN_RPC_URL", "https://api.avax.network/ext/bc/C/rpc")
 WRAPPER = os.environ.get("BP_WRAPPER", "0x939520DC0e93b23AD82aB123c728beBfD2979b1B")  # bpPHAR share-price wrapper (read-only: shareState())
+ORDER_REGISTRY = os.environ.get("MARGIN_ORDER_REGISTRY", "0x4676C8Cf50CEd18683d255faEC4DaA882cbef440")  # MarginOrderRegistry proxy (read-only views)
+ORDER_GAP_S = 60  # an order must be executable on two reads this far apart to count as missed (the keeper loop is 20 s)
+ORDER_LOOKBACK = 200  # newest order ids examined
 FLOORS = {"op1": 0.1}  # op1 refuses to poke below 0.1 AVAX (operator poke floor); every other role: AVAX_FLOOR
 POKE_WARN_S, POKE_FAIL_S = 7 * 3600, 20 * 3600  # stored-price age: op1 pokes every 6 h after the poke change; the fallback window is 24 h.
 _tl = threading.local()
@@ -207,6 +210,48 @@ def poke_state():
     except (RpcError, ValueError):
         return None
 
+def _word(h, i):
+    return int(h[i * 64:(i + 1) * 64], 16)
+
+def order_check():
+    """Independent missed-order check from the chain only (not from the keeper's own log): reads MarginOrderRegistry views.
+    An open order that canExecute() says is executable on TWO reads ORDER_GAP_S apart was not executed by the keeper."""
+    _tl.deadline = None
+    out = {}
+    try:
+        out["paused"] = _word(rpc("eth_call", [{"to": ORDER_REGISTRY, "data": "0x5c975abb"}, "latest"])[2:], 0) != 0
+        nxt = _word(rpc("eth_call", [{"to": ORDER_REGISTRY, "data": "0x2a58b330"}, "latest"])[2:], 0)
+        out["next"] = nxt
+        first = max(1, nxt - ORDER_LOOKBACK)
+        out["truncated"] = first > 1
+        openids = []
+        for i in range(first, nxt):
+            h = rpc("eth_call", [{"to": ORDER_REGISTRY, "data": "0xd09ef241" + "%064x" % i}, "latest"])[2:]
+            if _word(h, 10) == 1:  # status OPEN
+                openids.append(i)
+        out["open"] = len(openids)
+        def reads(ids):
+            res = {}
+            for i in ids:
+                h = rpc("eth_call", [{"to": ORDER_REGISTRY, "data": "0xcc63604a" + "%064x" % i}, "latest"])[2:]
+                res[i] = (_word(h, 0) != 0, _word(h, 2))
+            return res
+        r1 = reads(openids)
+        due = [i for i, (ex, _) in r1.items() if ex]
+        out["oracle_wait"] = sum(1 for _, (ex, rs) in r1.items() if not ex and rs == 5)
+        out["sweep"] = sum(1 for _, (ex, rs) in r1.items() if not ex and rs in (2, 3, 4))
+        out["due_once"] = due
+        if due:
+            time.sleep(ORDER_GAP_S)
+            r2 = reads(due)
+            out["missed"] = [i for i in due if r2[i][0]]
+            out["due_once"] = [i for i in due if not r2[i][0]]
+        else:
+            out["missed"] = []
+    except (RpcError, ValueError) as e:
+        out["error"] = str(e)[:80]
+    return out
+
 # ------------------------------------------------------------------ formatting
 def iso(ts):
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ") if ts else "-"
@@ -282,6 +327,23 @@ def evaluate(role, d, chain, now):
         res.append((lvl, "wrapper stored price %s ago (poke every 6 h; WARN above %s, FAIL above %s); live leg %d, stored leg %d" % (dur(age), dur(POKE_WARN_S), dur(POKE_FAIL_S), live, stored)))
     elif role["name"] == "op1":
         res.append(("WARN", "wrapper shareState() could not be read from the public endpoint"))
+    if role["name"] == "orderkeeper":
+        oc = chain.get("orders")
+        if oc is None:
+            res.append(("WARN", "independent order check not run (no chain endpoint)"))
+        elif oc.get("error"):
+            res.append(("WARN", "independent order check could not read the registry: %s" % oc["error"]))
+        else:
+            if oc.get("paused"):
+                res.append(("WARN", "the order registry is PAUSED: no order can execute"))
+            if oc.get("missed"):
+                res.append(("FAIL", "MISSED ORDER: order id(s) %s executable on two chain reads %d s apart and still open (the keeper did not execute them)" % (",".join(str(i) for i in oc["missed"]), ORDER_GAP_S)))
+            if oc.get("due_once"):
+                res.append(("WARN", "order id(s) %s executable on one read but gone on the next (executed in between; run again to confirm)" % ",".join(str(i) for i in oc["due_once"])))
+            if oc.get("oracle_wait"):
+                res.append(("WARN", "%d open order(s) cannot be evaluated: price feed unavailable (canExecute reason 5)" % oc["oracle_wait"]))
+            if not oc.get("missed") and not oc.get("due_once") and not oc.get("paused"):
+                res.append(("PASS", "independent chain check: %d open order(s) of %d ids, none executable and unexecuted%s%s" % (oc.get("open", 0), max(0, oc.get("next", 1) - 1), ("; %d to sweep" % oc["sweep"]) if oc.get("sweep") else "", " (newest %d ids)" % ORDER_LOOKBACK if oc.get("truncated") else "")))
     verdict = "FAIL" if any(l == "FAIL" for l, _ in res) else ("WARN" if any(l == "WARN" for l, _ in res) else "PASS")
     return res, verdict
 
@@ -320,7 +382,8 @@ def main(argv):
         ch = chain_info(r, head) if head is not None else {}
         return d, err, ch
     print("probing %d roles in parallel (each bounded to about 85 s)..." % len(roles), flush=True)
-    ex = ThreadPoolExecutor(max_workers=max(1, len(roles)))
+    ex = ThreadPoolExecutor(max_workers=max(1, len(roles)) + 1)
+    ofut = ex.submit(order_check) if (head is not None and any(r["name"] == "orderkeeper" for r in roles)) else None
     futs = [(r, ex.submit(gather, r)) for r in roles]
     got = {}
     for r, f in futs:
@@ -328,6 +391,12 @@ def main(argv):
             got[r["name"]] = f.result(timeout=85)
         except Exception as e:
             got[r["name"]] = (None, "probe timed out or failed (%s)" % type(e).__name__, {})
+    ord_res = None
+    if ofut is not None:
+        try:
+            ord_res = ofut.result(timeout=40)
+        except Exception as e:
+            ord_res = {"error": "check timed out or failed (%s)" % type(e).__name__}
     ex.shutdown(wait=False, cancel_futures=True)
     for r in roles:
         print("\n=== %s: %s  root@%s  unit %s" % (r["name"], r["what"], r["ip"], r["unit"]))
@@ -335,6 +404,8 @@ def main(argv):
         ch["_ssh_err"] = err
         if pk is not None:
             ch["poke"] = pk; ch["now"] = now
+        if r["name"] == "orderkeeper" and ord_res is not None:
+            ch["orders"] = ord_res
         if no_ssh:
             res, verdict = [("INFO", "ssh skipped")], "SKIPPED"
         else:
