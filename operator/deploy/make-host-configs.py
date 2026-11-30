@@ -60,6 +60,7 @@ def main():
     floor = sizing["process_gas_floor_wei"]
     lend = addrs["lending"]
     base = copy.deepcopy(tmpl)
+    base.setdefault("alerts", {})["prefix"] = "[Avalanche]"  # one shared bot for several chains: every Telegram / webhook message starts with this (the channel stays "log" here; grant-telegram-alerts.sh apply is the only switch)
     base["deployment"] = dict(controller=lend["controller"], pWavax=lend["markets"]["pWAVAX"]["address"], pUsdc=lend["markets"]["pUSDC"]["address"],
                               oracle=lend["oracle"], deploymentBlock=addrs["deployBlock"])
     base["pilot"].update(usdcBorrowCapUsd=oc["usdcBorrowCapUsd"], protectionCapitalUsd=oc["protectionCapitalUsd"],

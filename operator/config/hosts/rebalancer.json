@@ -33,7 +33,8 @@
     "type": "foundry-keystore"
   },
   "alerts": {
-    "channel": "log"
+    "channel": "log",
+    "prefix": "[Avalanche]"
   },
   "execution": {
     "slippageBoundBp": 100

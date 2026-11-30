@@ -183,32 +183,54 @@ export async function postWithTimeout(fetchFn: FetchLike, url: string, init: Omi
   }
 }
 
+/**
+ * Optional label put in front of every message that LEAVES the process by Telegram or webhook (one shared bot for several chains: "[Avalanche]"). It is applied by the
+ * sink, i.e. AFTER AlertManager has masked the text, so it is never masked or de-duplicated and never part of an alert key. Empty (the default) changes nothing.
+ * One line, at most ALERT_PREFIX_MAX characters, no control characters: anything else is refused at start (config validation / createSink).
+ */
+export const ALERT_PREFIX_MAX = 40;
+export function prefixProblem(p: unknown): string | undefined {
+  if (p === undefined) return undefined;
+  if (typeof p !== "string") return "must be a string";
+  if (p.length > ALERT_PREFIX_MAX) return `must be at most ${ALERT_PREFIX_MAX} characters`;
+  if (/[\u0000-\u001f\u007f]/.test(p)) return "must not contain control characters or line breaks";
+  return undefined;
+}
+export function withPrefix(prefix: string, text: string): string {
+  return prefix ? `${prefix} ${text}` : text;
+}
+
 export class TelegramSink implements AlertSink {
-  constructor(private readonly token: string, private readonly chatId: string, private readonly fetchFn: FetchLike = fetch as unknown as FetchLike, private readonly timeoutMs: number = 10_000) {}
+  constructor(private readonly token: string, private readonly chatId: string, private readonly fetchFn: FetchLike = fetch as unknown as FetchLike, private readonly timeoutMs: number = 10_000, private readonly prefix: string = "") {}
   async send(msg: AlertMessage): Promise<void> {
-    const text = `[${msg.severity.toUpperCase()}] ${msg.kind} (${msg.audience})\n${msg.text}`;
+    const text = withPrefix(this.prefix, `[${msg.severity.toUpperCase()}] ${msg.kind} (${msg.audience})\n${msg.text}`);
     const r = await postWithTimeout(this.fetchFn, `https://api.telegram.org/bot${this.token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: this.chatId, text }) }, this.timeoutMs);
     if (!r.ok) throw new Error(`telegram delivery failed with HTTP ${r.status}`); // the URL (which contains the token) is never part of the message
   }
 }
 export class WebhookSink implements AlertSink {
-  constructor(private readonly url: string, private readonly fetchFn: FetchLike = fetch as unknown as FetchLike, private readonly timeoutMs: number = 10_000) {}
+  constructor(private readonly url: string, private readonly fetchFn: FetchLike = fetch as unknown as FetchLike, private readonly timeoutMs: number = 10_000, private readonly prefix: string = "") {}
   async send(msg: AlertMessage): Promise<void> {
-    const r = await postWithTimeout(this.fetchFn, this.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(msg) }, this.timeoutMs);
+    const out = this.prefix ? { ...msg, text: withPrefix(this.prefix, msg.text) } : msg;
+    const r = await postWithTimeout(this.fetchFn, this.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(out) }, this.timeoutMs);
     if (!r.ok) throw new Error(`webhook delivery failed with HTTP ${r.status}`);
   }
 }
 
 /** Builds the sink of the configured channel. Throws (so the process refuses to start) when its credentials are not in the environment. */
 export function createSink(cfg: MonitorConfig, env: NodeJS.ProcessEnv = process.env): AlertSink {
+  // the prefix: OPERATOR_ALERT_PREFIX (environment) wins over alerts.prefix (config); empty or absent = no prefix
+  const prefix = env.OPERATOR_ALERT_PREFIX !== undefined && env.OPERATOR_ALERT_PREFIX !== "" ? env.OPERATOR_ALERT_PREFIX : cfg.alerts.prefix ?? "";
+  const bad = prefixProblem(prefix);
+  if (bad) throw new Error(`alert prefix ${bad}`);
   if (cfg.alerts.channel === "log") return new StdoutSink(); // until the Telegram bot exists
   if (cfg.alerts.channel === "telegram") {
     const token = env.OPERATOR_ALERT_TELEGRAM_TOKEN;
     const chat = env.OPERATOR_ALERT_TELEGRAM_CHAT_ID;
     if (!token || !chat) throw new Error("alert channel telegram: OPERATOR_ALERT_TELEGRAM_TOKEN and OPERATOR_ALERT_TELEGRAM_CHAT_ID must be set in the environment");
-    return new TelegramSink(token, chat);
+    return new TelegramSink(token, chat, undefined, undefined, prefix);
   }
   const url = env.OPERATOR_ALERT_WEBHOOK_URL;
   if (!url) throw new Error("alert channel webhook: OPERATOR_ALERT_WEBHOOK_URL must be set in the environment");
-  return new WebhookSink(url);
+  return new WebhookSink(url, undefined, undefined, prefix);
 }

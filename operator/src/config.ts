@@ -7,6 +7,7 @@
 //   * no key, mnemonic or signer secret is read, accepted or stored anywhere in this package (step 1 is read-only). The `signer.type`
 //     field only records WHICH kind of external signer the executor stage will use.
 import { utils } from "ethers";
+import { prefixProblem } from "./alerts";
 
 export const UNSET = "UNSET";
 export const SIGNER_TYPES = ["foundry-keystore"] as const; // the only implemented external signer (hot keeper wallets, Foundry keystore accounts)
@@ -43,7 +44,7 @@ export interface MonitorConfig {
   // ---- operator decisions that MUST be set before the process starts ----
   operators: OperatorEntry[];
   signer: { type: SignerType };
-  alerts: { channel: AlertChannel };
+  alerts: { channel: AlertChannel; /** optional label put in front of every Telegram / webhook message ("[Avalanche]"); see alerts.ts */ prefix?: string };
   execution: { slippageBoundBp: number };
   reference: { toleranceBp: number; minPoolLiquidity: string; minPoolLiquiditySource: LiquiditySource };
   /** the TREASURY KEEPER wallet: a hot wallet holding the protection USDC (the Safe is the cold reserve that funds it) */
@@ -244,6 +245,7 @@ export function validateConfig(raw: unknown): { problems: ConfigProblem[]; confi
   else if (!(SIGNER_TYPES as readonly string[]).includes(c.signer.type)) problems.push({ path: "signer.type", problem: `must be one of ${SIGNER_TYPES.join(", ")}` });
   if (isUnsetString(c.alerts?.channel)) problems.push({ path: "alerts.channel", problem: "unset (placeholder)" });
   else if (!(ALERT_CHANNELS as readonly string[]).includes(c.alerts.channel)) problems.push({ path: "alerts.channel", problem: `must be one of ${ALERT_CHANNELS.join(", ")}` });
+  { const pp = prefixProblem(c.alerts?.prefix); if (pp) problems.push({ path: "alerts.prefix", problem: pp }); }
   int(problems, "execution.slippageBoundBp", c.execution?.slippageBoundBp, 1, 1000);
   int(problems, "reference.toleranceBp", c.reference?.toleranceBp, 1, 5000);
   bigintString(problems, "reference.minPoolLiquidity", c.reference?.minPoolLiquidity, true);
