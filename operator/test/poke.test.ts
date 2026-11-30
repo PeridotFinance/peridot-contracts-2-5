@@ -63,12 +63,12 @@ test("poke config: optional, DEFAULT OFF; enabled needs the executor and the wra
   bad((x) => (x.executor.enabled = false), /poke\.enabled/);
   bad((x) => delete x.deployment.oracleWrapper, /poke\.enabled/);
   bad((x) => (x.shareCollateral.poke.pokeMinAgeSeconds = 3600), /pokeMinAgeSeconds/); // not above the 1 h upward gate
-  bad((x) => (x.shareCollateral.poke.pokeMinAgeSeconds = 20_000), /pokeMinAgeSeconds/); // beyond the stall alert
+  bad((x) => (x.shareCollateral.poke.pokeMinAgeSeconds = 30_000), /pokeMinAgeSeconds/); // beyond the stall alert (8 h)
   bad((x) => (x.shareCollateral.poke.maxFeeGwei = 0), /maxFeeGwei/);
   bad((x) => (x.shareCollateral.poke.minGasWei = "0"), /minGasWei/);
-  bad((x) => (x.shareCollateral.poke.gasLimit = 999_999), /gasLimit/); // below the vault read's need: refused
+  bad((x) => (x.shareCollateral.poke.gasLimit = 299_999), /gasLimit/); // below the vault read's need (measured about 150-170k on mainnet): refused
   bad((x) => (x.shareCollateral.poke.gasLimit = 60_627), /gasLimit/);
-  assert.equal(pokeSettings(cfgOn({ gasLimit: 1_000_000 }))!.gasLimit, 1_000_000, "the minimum is accepted");
+  assert.equal(pokeSettings(cfgOn({ gasLimit: 300_000 }))!.gasLimit, 300_000, "the minimum is accepted");
   const disabledNoExecutor = baseCfg({ enabled: false });
   disabledNoExecutor.executor.enabled = false;
   disabledNoExecutor.keeper.enabled = true;
@@ -370,11 +370,11 @@ test("share watch findings: severities, thresholds and keys", () => {
   const z = shareWatchFindings({ state: SS({ live: 0n, stored: 1_020_000n, usingFallback: false, fallbackSecondsLeft: 0, storedAt: T0 - 90_000 }), price: 0n }, T0, undefined);
   assert.ok(z.some((x) => x.key === "share:price-zero" && x.severity === "crit" && /^wrapper price for the share market is 0/.test(x.message)));
   assert.equal(shareWatchFindings({ price: 0n, stateError: "x" }, T0, undefined).some((x) => x.key === "share:price-zero"), true, "price 0 is reported even when shareState is unreadable");
-  // stalled: warn when older than 3 h while the vault answers; silent exactly at 3 h; silent when the vault cannot answer (that is the fallback alert's business)
-  assert.deepEqual(keys(shareWatchFindings({ state: SS({ storedAt: T0 - 10_801 }), price: 1n }, T0, undefined)), ["share:poke-stalled"]);
-  assert.equal(shareWatchFindings({ state: SS({ storedAt: T0 - 10_800 }), price: 1n }, T0, undefined).length, 0);
+  // stalled: warn when older than 8 h while the vault answers; silent exactly at 8 h; silent when the vault cannot answer (that is the fallback alert's business)
+  assert.deepEqual(keys(shareWatchFindings({ state: SS({ storedAt: T0 - 28_801 }), price: 1n }, T0, undefined)), ["share:poke-stalled"]);
+  assert.equal(shareWatchFindings({ state: SS({ storedAt: T0 - 28_800 }), price: 1n }, T0, undefined).length, 0);
   assert.equal(shareWatchFindings({ state: SS({ live: 0n, usingFallback: true, storedAt: T0 - 20_000, fallbackSecondsLeft: 66_400 }), price: 1n }, T0, undefined).some((x) => x.key === "share:poke-stalled"), false);
-  assert.equal(shareWatchFindings({ state: SS({ storedAt: T0 - 10_801 }), price: 1n }, T0, undefined)[0]!.severity, "warn");
+  assert.equal(shareWatchFindings({ state: SS({ storedAt: T0 - 28_801 }), price: 1n }, T0, undefined)[0]!.severity, "warn");
   // poke failing and unreadable wrapper: warn
   const e = shareWatchFindings({ state: SS(), price: 1n }, T0, { ...emptyPokeState(), lastError: { at: T0, message: "boom" } });
   assert.deepEqual(keys(e), ["share:poke-error"]);
@@ -423,7 +423,7 @@ test("monitor cycle: the fallback alerts are raised on a host that does NOT poke
 
 test("monitor cycle: stalled poke is a WARNING while the vault answers; a poke state with errors and refusals is carried through the cycle and shown", async () => {
   const chain = new MockChain();
-  chain.lastGoodTime = T0 - 11_000;
+  chain.lastGoodTime = T0 - 29_000;
   const cfg = monitorCfg();
   const sink = new MemorySink();
   const alerts = new AlertManager(sink, [3600]);

@@ -34,7 +34,7 @@ export const wrapperIface = new utils.Interface(WRAPPER_ABI);
 /** defaults and thresholds (constants, not configuration: the monitoring thresholds are the same on every host) */
 export const POKE_DEFAULT_MIN_AGE_SECONDS = 3_700;
 export const FALLBACK_EXPIRING_SECONDS = 6 * 3_600;
-export const POKE_STALLED_SECONDS = 3 * 3_600;
+export const POKE_STALLED_SECONDS = 8 * 3_600;
 export const POKE_REFUSED_ROUNDS = 3;
 /** after a failed poke attempt, no new attempt for this long (a persistent failure must not burn gas every poll) */
 export const POKE_RETRY_COOLDOWN_SECONDS = 300;
@@ -45,7 +45,7 @@ export const POKE_IN_FLIGHT_SECONDS = 600;
  * poke() does not revert when the wrapper's vault read fails for lack of gas (the read is a swallowed staticcall: poke() then returns false and stores nothing),
  * so an estimate converges on a STARVED amount (observed on a mainnet fork: exactly 60,627 gas, returns false, stores nothing). The live vault read (two Chainlink
  * feeds and the pair's bins through the proxy) needs several hundred thousand gas: the gas of one poke on mainnet is UNMEASURED here. Default limit 1,500,000;
- * a configured value below 1,000,000 is refused by the configuration check. The same limit is used for the eth_call simulation.
+ * a configured value below 300,000 is refused by the configuration check. MEASURED on mainnet (26 Nov 2026, eth_call poke() from the op1 wallet): stores at 170,000 gas, returns false (stores nothing) at 150,000, so the vault read needs about 150-170k; the chain charges at least 50% of the limit, so a limit of 400,000 (2.4x margin) is charged about 200,000 gas where 1,500,000 is charged 750,000. The same limit is used for the eth_call simulation.
  */
 export const POKE_DEFAULT_GAS_LIMIT = 1_500_000;
 
@@ -122,7 +122,7 @@ const hours = (s: number): string => `${(s / 3600).toFixed(1)} h`;
 
 /**
  * Findings of the share-price watch. Severities: crit = fallback in use, fallback under 6 h left, wrapper price 0 (an account that entered the share market
- * then returns an error from the controller in EVERY market: no borrow, no redeem, no liquidation); warn = stored value older than 3 h while the vault can answer
+ * then returns an error from the controller in EVERY market: no borrow, no redeem, no liquidation); warn = stored value older than 8 h while the vault can answer
  * (the poke has stalled), poke simulation false for 3 rounds, a failing poke, an unreadable wrapper. Keys are stable, so the alert manager de-duplicates them.
  */
 export function shareWatchFindings(w: ShareWatch | undefined, now: number, poke: PokeState | undefined): Finding[] {

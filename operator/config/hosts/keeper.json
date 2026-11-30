@@ -6,7 +6,8 @@
     "pWavax": "0x12f1F4Fc057a76f473B781ce2Fa88E55ef8581B1",
     "pUsdc": "0x0f7849CD9E54ffb027aacaEec82007cca9470098",
     "oracle": "0x7BAB5406Cb4929f9b9492e1b2a43b65BF93AaFC0",
-    "deploymentBlock": 99846691
+    "deploymentBlock": 99846691,
+    "oracleWrapper": "0x939520DC0e93b23AD82aB123c728beBfD2979b1B"
   },
   "pilot": {
     "label": "PW30",
@@ -138,6 +139,16 @@
       "minRepayUsdc": 1,
       "retryCooldownSeconds": 30,
       "insolventCooldownSeconds": 600
+    }
+  },
+  "shareCollateral": {
+    "pToken": "0x696Cd6f727cD3D35DB22044b12cD2ffB41c6a667",
+    "underlying": "0x278B1b625C74B1926C5F989ddE601f3C5Ba27f7D",
+    "liquidation": {
+      "enabled": false
+    },
+    "poke": {
+      "enabled": false
     }
   }
 }
