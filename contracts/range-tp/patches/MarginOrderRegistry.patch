@@ -1,0 +1,36 @@
+--- a/contracts/contracts/margin/orders/MarginOrderRegistry.sol
++++ b/contracts/contracts/margin/orders/MarginOrderRegistry.sol
+@@ -3,6 +3,7 @@
+ 
+ import {Initializable} from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+ import {ReentrancyGuardUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
++import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+ import {IMarginOrderRegistry, IMarginCloseAdapter} from "./IMarginOrderRegistry.sol";
+ 
+ /// @title Take-profit / stop-loss order registry (one per chain, behind an OZ 5 transparent proxy).
+@@ -45,6 +46,7 @@
+     uint256[44] private __gap; // slots 6..49
+ 
+     event PausedSet(bool paused);
++    event AdapterSet(address indexed adapter);
+ 
+     error NotAdmin();
+     error ExecutionPaused();
+@@ -61,6 +63,17 @@
+         nextOrderId = 1;
+     }
+ 
++    /// @notice RANGE TAKE-PROFIT: the live registry has no adapter setter, so the range-aware close adapter (which unwinds a position's
++    /// rungs BEFORE it computes the order's minimum output) needs this one-time re-point. Callable only by the proxy admin, inside the
++    /// upgradeAndCall of the registry's ProxyAdmin (the Ledger), so it cannot be front-run between the upgrade and the call. Storage is
++    /// untouched; open orders keep their ids and are executed through the new adapter.
++    function initializeV2(IMarginCloseAdapter adapter_) external reinitializer(2) {
++        if (msg.sender != ERC1967Utils.getAdmin()) revert NotAdmin();
++        require(address(adapter_).code.length != 0, "REGISTRY_CONFIG");
++        adapter = adapter_;
++        emit AdapterSet(address(adapter_));
++    }
++
+     // ------------------------------------------------------------------ admin
+     /// @notice Stops order execution only. Owners can still create, modify and cancel; owner closes and liquidations
+     /// never touch the registry.

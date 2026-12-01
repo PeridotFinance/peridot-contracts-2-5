@@ -1,19 +1,26 @@
 # Range take-profit for the 2x WAVAX long on Pharaoh (port of PR #7), PROTOTYPE, upgrade prepared (not deployed)
 
-**Nothing in this document is deployed, signed, sent or merged on any real network.** Status 30 Nov 2026. The margin stack **IS live** on Avalanche C-Chain since 11 Nov 2026 (`avalanche-pilot-addresses.json`, `margin.status` enabled; opens unpaused at block 100,015,218); the range take-profit is not: it is an UPGRADE of four live margin proxies plus three new contracts, to be done as its own ceremony after the tester window (`avalanche-range-take-profit-ceremony-DRAFT.md` and `avalanche-range-take-profit-ceremony-commands-DRAFT.md`). No address in this document is a mainnet address of anything new.
+**Nothing in this document is deployed, signed, sent or merged on any real network.** Status 1 Dec 2026 (first written 30 Nov). The margin stack **IS live** on Avalanche C-Chain since 11 Nov 2026 (`avalanche-pilot-addresses.json`, `margin.status` enabled; opens unpaused at block 100,015,218); the range take-profit is not: it is an UPGRADE of four live margin proxies plus four new contracts (custodian, adapter v2 and, since 1 Dec, the emergency stub; plus the new implementations), to be done as its own ceremony after the tester window (`avalanche-range-take-profit-ceremony-DRAFT.md` and `avalanche-range-take-profit-ceremony-commands-DRAFT.md`). No address in this document is a mainnet address of anything new.
 
-How it was tested: the feature suites run on forks (Foundry `createSelectFork`) at one pinned block, **99,859,291** (9 Nov 2026), where the margin stack did not exist yet and is deployed by the real four-stage script; **rehearsal 6** (section 10) is the same upgrade on the LIVE stack at a recent block. On 30 Nov the only endpoint available to the assistant was the public one, which answered HTTP 429 on the first latest-block fork; so rehearsal 6 was NOT run on live state (section 10 has the one-line command for the user and what was run instead, offline).
+How it was tested: the feature suites run on forks (Foundry `createSelectFork`) at one pinned block, **99,859,291** (9 Nov 2026), where the margin stack did not exist yet and is deployed by the real four-stage script; **rehearsal 6** (section 10) is the same upgrade on the LIVE stack at a recent block. On 30 Nov the only endpoint available to the assistant was the public one, which answered HTTP 429; **the user then ran rehearsal 6 on his own endpoint on 1 Dec 2026: 17 of 17 passed at fork block 101,908,648** (section 10). The tests added after that run (presets, gate, stub: the suite is now 20) have been run only offline, from that block's cached state.
 
 New files only: `contracts/range-tp/` (Foundry project), `range-tp-keeper/` (TypeScript keeper), this document and the two ceremony drafts. `operator/`, `order-keeper/`, `contracts/contracts/`, `contracts/script/`, `contracts/tools/` and `contracts/vault-r3/` are untouched (read only). The engine changes the feature needs are delivered as copies and as patches (`contracts/range-tp/patches/`, `git apply --check` accepted against the current originals); they are the upgrade, not applied to the repository's contracts.
 
 
-## 0. The user's decisions (30 Nov 2026), as built
+## 0. The user's decisions (30 Nov and 1 Dec 2026), as built
 
-1. **"70/20/10" is the three-rung LADDER** (preset 4: 70 %, 20 %, 10 % of the position at +1 %, +3 %, +5 %), not a fee split. **The fee split was REMOVED from the custodian, not merely disabled**: `setFeeSplit`, the per-order fee snapshot, the recipients, `_payFeeShares`, `FeeShareKept` and the three fee fields of the order and of `RangeOrderCreated` are gone. Removal was not risky because the custodian is a new contract with no storage to preserve, and it freed 1,587 bytes (custodian 22,649 of 24,576, was 24,236). Whatever a band collects (principal and any swap fee) goes to the owner's position. On the live pool this changes nothing: LPs earn no swap fees there (`feeProtocol` 100 % at the pin), measured. Tests: `test_11a`, `test_11` (fees stubbed: all of it reaches the owner, nothing a third party).
+1. **"70/20/10" is the three-rung LADDER** (preset 4: 70 %, 20 %, 10 % of the position at +1 %, +3 %, +5 %), not a fee split. **The fee split was REMOVED from the custodian, not merely disabled**: `setFeeSplit`, the per-order fee snapshot, the recipients, `_payFeeShares`, `FeeShareKept` and the three fee fields of the order and of `RangeOrderCreated` are gone. Removal was not risky because the custodian is a new contract with no storage to preserve, and it freed 1,587 bytes (custodian 22,649 of 24,576, was 24,236; 21,775 since presets 1 to 3 are stored disabled, decision 6). Whatever a band collects (principal and any swap fee) goes to the owner's position. On the live pool this changes nothing: LPs earn no swap fees there (`feeProtocol` 100 % at the pin), measured. Tests: `test_11a`, `test_11` (fees stubbed: all of it reaches the owner, nothing a third party).
 2. **Any close or liquidation first unwinds the remaining rungs, then closes.** This REVERSES the earlier rule "a close is refused while rungs remain" (the old `test_54` and the old section 8 defect). Sections 1, 4 and 8.
 3. **Frontend wording: best-effort take-profit** with the spike case explained. Proposed text: section 12.
 4. **Can the keeper react to pool events or per-block ticks instead of only its 20 s loop?** Yes. Implemented and tested, section 6.1. It shortens the latency; it does not remove the spike case or the 100 bp pool-versus-oracle bound.
 5. **Deploy as its own ceremony right after the tester window**, not during it. Prepared, not signed: the two DRAFT documents.
+
+Decisions of 1 Dec 2026 (final):
+
+6. **Preset 4 only at launch.** The custodian's initialiser stores presets 1, 2, 3 DISABLED (a disabled preset reverts `InvalidPreset`, `test_15`). I kept their code (they are rows of the same admin table, no code is specific to them, and enabling one later is one Ledger call, not a new implementation); removing them would save no bytes that matter (the custodian is 21,775 of 24,576). The old suites that exercise single bands enable them in their fixture through the admin call.
+7. **A stub custodian as an emergency rollback target** (`RangeTakeProfitStub`): deployed in stage 0, verified, NOT active. Section 1 (end) and the ceremony DRAFT 8.4.
+8. **The ceremony checks zero open positions and zero open orders right before T3** (the T3 to T4 window reverts order executions; the user accepts it outside the tester window). `DeployRangeStage1.gateZeroOpen()` and plain `cast` loops, tested (`test_16`).
+9. **Order keeper `gasPerExecution` 3,500,000** (host config, ceremony stage H) and the **range keeper on the order keeper's Droplet with its own new hot wallet, funded with 1.6 AVAX** (derivation in the DRAFT section 9b); deploy path `range-tp-keeper/deploy/range-keeper-host.sh` (section 6.2).
 
 
 ## 1. The product as built
@@ -54,6 +61,10 @@ What the unwind-first closes: the owner ends with the equity (test: the same clo
 **The risk engine's old guard stays as an assertion.** `_requireNoRangeBands` (refuse `beginDebtFreeClose` and a full `finishClose` while a band holds the account's collateral) no longer blocks any normal path, because every path unwinds first. It remains so that a path which forgot the unwind reverts instead of closing a position whose collateral sits in a band (`test_55` calls it as the executor with a band in place and sees the revert).
 
 
+### The emergency stub (decision 7)
+
+`RangeTakeProfitStub` (16,469 bytes) inherits `RangeTakeProfit`: no variable is declared in it, so its storage layout is the custodian's by construction (and `tools/layout-compare.py` compares them: all 19 variables `same`, gap end slot 47 in both). It replaces three functions with a revert (`createRangeOrder`, `setPreset`, `setUnwinders`); every path that returns liquidity is the custodian's own code. The custodian proxy is upgraded to it through its own ProxyAdmin only in an emergency. It is a fence against new exposure and against admin reach, not a repair: a bug in `unwind` or `finalize` is in the stub too. Test `test_42` (shared scenarios, on the live block offline): two ladders with rung 1 half converted and rungs 2 and 3 not crossed; the proxy upgraded to the stub; the first 48 storage slots unchanged; the three functions revert; the engine still values the bands; owner `unwind`, owner close through the executor, a funded liquidation, and in a branch `finalize` of a fully crossed rung all work.
+
 ## 2. Files and how to run
 
 ```
@@ -64,16 +75,18 @@ contracts/range-tp/
   src/vendor/*                    Uniswap v4 TickMath, FullMath, ... copied unmodified from PR #7
   src/engine/*                    range-aware copies of executor, risk engine, liquidator, close adapter (PR #7's hooks on the Avalanche sources) and the registry (`initializeV2`)
   patches/*.patch                 the same as diffs against the originals (five files, regenerated 30 Nov); `git apply --check` passes (tools/make-patches.sh regenerates them)
-  script/DeployRangeStage1.s.sol  the stage-0 deployment and a read-only `verify()` (ceremony DRAFT)
-  rehearsal6.sh                   rehearsal 6 wrapper: lock, fork block = head minus 3, URL-redacted log in /Users/joshua/Peridot/.scratch/range-tp-run6/
+  src/RangeTakeProfitStub.sol     the emergency rollback target of the custodian proxy (inherits the custodian; 16,469 B)
+  script/DeployRangeStage1.s.sol  the stage-0 deployment (custodian, adapter v2, four implementations, stub), a read-only `verify()` and the read-only gate `gate()` / `gateZeroOpen()`
+  tools/layout-compare.py         storage layout of the four proxies, old against new, flags same / NEW / GAP SHIFTED / CHANGED; exits 1 on a changed slot; `--live` also proves old source = live code; tools/layout-compare-selftest.py proves it fails when it must
+  rehearsal6.sh                   rehearsal 6 wrapper: runs the layout check first (fails with exit 44 on a changed slot), then the fork tests; lock, fork block = head minus 3, URL-redacted log and summary in /Users/joshua/Peridot/.scratch/range-tp-run6/
   test/RangeBase.sol              constants, Chainlink mocks, pool movers and margin helpers shared by every suite
   test/RangeFixture.sol           old-pin fixture (live PW30 + Pharaoh at 99,859,291, real margin script, range upgrade, mocked Chainlink)
   test/RangeLifecycleFork.t.sol   18 tests: presets, ladder, lifecycle, partial fill, reversal, cancel, stubbed fees
   test/RangeRiskFork.t.sol        25 tests: rules, price conditions, floors, hooks, liquidation, stop-loss, owner close and debt-free exit unwind first, the assertion, rewards
   test/RangeUnwindFirstFork.t.sol 11 tests of decision 2: owner close, partial close, stranger, debt-free exit (also with stale feeds), order close, liquidation (partly crossed, pool away from the oracle), gas
   test/RangeUpgradeScenarios.sol  the scenarios of rehearsal 6 (ceremony order, pre-upgrade position and orders, new range order, storage diff, read-backs, rollback)
-  test/RangeUpgradeRehearsal6.t.sol  the scenarios on the LIVE stack at a recent block (needs REHEARSAL6_BLOCK; 17 tests)
-  test/RangeUpgradeMirrorFork.t.sol  the same scenarios on the old-pin fixture, NOT upgraded at start (14 tests)
+  test/RangeUpgradeRehearsal6.t.sol  the scenarios on the LIVE stack at a recent block (needs REHEARSAL6_BLOCK; 20 tests)
+  test/RangeUpgradeMirrorFork.t.sol  the same scenarios on the old-pin fixture, NOT upgraded at start (17 tests)
   test/KeeperFixtureDump.t.sol    builds and dumps the state the keeper's anvil test replays (1 test; STALE, see 3.2)
   tools/mutation-check.py         18 mutants, one fork job at a time, always restores the file
 range-tp-keeper/                  TypeScript keeper (ethers 5.8.0), 44 unit tests with fakes and a fake clock + 2 local WebSocket tests (a real local anvil, and a closed port) + 1 anvil fork test (stale)
@@ -105,10 +118,10 @@ All fork suites at the old pin 99,859,291 were re-run after the engine and custo
 | `RangeLifecycleForkTest` | 18 | all pass (was 20: the two fee-split tests were removed, one test rewritten) |
 | `RangeRiskForkTest` | 25 | all pass (old `test_53` and `test_54` replaced, `test_54b` and `test_55` new) |
 | `RangeUnwindFirstForkTest` | 11 | all pass (new) |
-| `RangeUpgradeMirrorFork` (the ceremony scenarios on a not-yet-upgraded fresh stack) | 14 | all pass (new) |
-| `RangeUpgradeRehearsal6` (LIVE stack, recent block) | 17 | **not run** (section 10) |
-| `KeeperFixtureDump` | 1 | pass (it writes the dump the stale keeper fork test would replay; see 3.2) |
-| **total offline, last run 30 Nov** | **69** | **69 passed, 0 failed** (18 + 1 + 25 + 11 + 14); 0 mock misses of any kind in that run |
+| `RangeUpgradeMirrorFork` (the ceremony scenarios on a not-yet-upgraded fresh stack) | 14 on 30 Nov, 17 now | the 14 passed on 30 Nov; the 3 added on 1 Dec (`test_15`, `test_16`, `test_42`) ran only inside `RangeUpgradeRehearsal6` (below) |
+| `RangeUpgradeRehearsal6` (LIVE stack, recent block) | 17 on 1 Dec by the user, 20 now | **user, live endpoint, 1 Dec: 17 of 17 at block 101,908,648.** **Offline, 1 Dec, from that block's cached state (copy of the cache, local mock RPC): 20 of 20**, including the 3 new tests, the stage-0 script (`test_05`, now with the stub) and the stub rollback (`test_42`); 0 mock misses; 102 account/storage lookups answered empty, all for contracts and accounts created inside the tests (fresh addresses) |
+| `KeeperFixtureDump` | 1 | passed on 30 Nov (see 3.2) |
+| **old-pin suites on 1 Dec** | 54 + 17 | **NOT re-run after the 1 Dec changes**: the Foundry cache for block 99,859,291 was reset (the polluted file of 30 Nov was removed) and the assistant had no endpoint. Last full result, 30 Nov: 69 passed, 0 failed (18 + 1 + 25 + 11 + 14). What changed since that can affect them: presets 1 to 3 disabled at init (their fixture re-enables them through `setPreset`), three functions marked `virtual`, a new inherited contract, the script. **The user runs them:** `cd contracts/range-tp && RANGE_FORK_BLOCK=99859291 ./run-fork.sh --match-contract "Range(Lifecycle|Risk|UnwindFirst)ForkTest|RangeUpgradeMirrorFork|KeeperFixtureDump"` with `AVALANCHE_MAINNET_RPC_URL` set (about 70 tests; the same wrapper rules: exit 42 on a rate limit) |
 
 **Which tests mock the Chainlink feed and which use the real one.** Every test of the four old-pin suites mocks the two feeds (`vm.mockCall`): the fixture's `setUp` writes the real value read at the pin as the mocked answer, and every price move rewrites it (a fork cannot move a feed, and `vm.warp` would make a real feed stale). The pool swaps are real. The mirror inherits this. In rehearsal 6 (live, not run) the pre-upgrade open, the upgrade, the pre-upgrade closes and order executions, the new order's creation, `test_31`, `test_32` and `test_33` use the REAL feeds; only `test_30` (the market is pushed through the rungs and the feeds mocked to the pool) and `test_34` (the oracle is dropped for a liquidation) mock them.
 
@@ -174,7 +187,7 @@ Gas (forge, warm; the old suites at the pin and the mirror): `createRangeOrder` 
 
 ### 3.2 Keeper
 
-* **44 unit tests and 2 WebSocket tests (46 in all), all pass** (`npm test`, 30 Nov; the first WebSocket test ran 3 times in a row): the 28 of the first version (waits, simulate-then-send, pending marker persisted before the send, the three wait errors, refusal with cooldown, halt on a mined revert, halt keeping the marker on an unknown error, halt on a read-back mismatch, halt on a marker found at start-up, halted does nothing, fee cap, gas floor, send budget, removal recorded once, cursor, a failing read does not stop the others, no `unwind` in the ABI or the source, no import from `operator/`, state file atomic and mode 600, secret masking, config validation, log pacing and 429 back-off, wait-timer cleared) and 16 new ones for the wake-up (section 6.1). The ABI was updated for the removed fee fields.
+* **47 unit tests and 2 WebSocket tests (49 in all), all pass** (`npm test`, 1 Dec; the first WebSocket test ran 3 times in a row on 30 Nov): the 28 of the first version (waits, simulate-then-send, pending marker persisted before the send, the three wait errors, refusal with cooldown, halt on a mined revert, halt keeping the marker on an unknown error, halt on a read-back mismatch, halt on a marker found at start-up, halted does nothing, fee cap, gas floor, send budget, removal recorded once, cursor, a failing read does not stop the others, no `unwind` in the ABI or the source, no import from `operator/`, state file atomic and mode 600, secret masking, config validation, log pacing and 429 back-off, wait-timer cleared) 16 for the wake-up (section 6.1) and, on 1 Dec, 3 for the explicit gas ceiling (`limits.maxGasLimit`), the prefund floor max(`minGasWei`, gas limit x max fee) and the alert prefix. The ABI was updated for the removed fee fields. Host script: `range-tp-keeper/deploy/test-host-script.sh` (18 checks with a stub `ssh`; section 6.2).
 * **The anvil fork test (`npm run test:fork`) is STALE and was not re-run.** It replays a Foundry `dumpState` of the OLD custodian (with the fee fields) on an anvil fork of the pin through an RPC endpoint; both the dump and the endpoint are unavailable now. It passed 5 times on 9 Nov (one `finalize`, 1,854,827 gas, the debt 88.218 USDC to 0, the owner's 94.70 USDC of equity). Before it is used again: run `KeeperFixtureDump` and then `./run-fork-test.sh` with a working endpoint.
 
 
@@ -203,6 +216,8 @@ Gas (forge, warm; the old suites at the pin and the mirror): `createRangeOrder` 
 | M17 | adapter v2 does not unwind before it computes the minimum | 3 |
 | M18 | registry `initializeV2` open to anyone | 1 |
 
+**Re-run on 1 Dec 2026 (after decisions 6 to 9), with the only suite available to the assistant, `RangeUpgradeRehearsal6` on the cached live block (offline, a copy of the cache): 7 of the 7 mutants run were killed** (M6 `liquidateFunded` without the unwind, 2 failing tests; M13 executor close without the unwind, 2; M15 custodian does not admit the executor, 2; M16 `rangeReturn` guarded again, 2; M18 registry `initializeV2` open, 1; and two new ones: **M19 the stub accepts `createRangeOrder`, 1; M20 preset 1 enabled at launch, 1**). Sources restored byte-identical (sha256 compared). **M1 to M5, M7 to M12, M14, M17 were NOT re-run** on 1 Dec: their killing tests are in the old-pin suites, which could not be run (section 3.0); their 30 Nov result stands for the code of 30 Nov, and none of them touches what changed on 1 Dec. The user's command in section 3.0 also runs them: `MUT_CONTRACTS` unset, `python3 tools/mutation-check.py` with the endpoint set.
+
 M1 to M9, M11 and M12 are the first run's mutants re-run on the changed code (their kill counts moved because there are more tests). The mutation check is evidence about these tests, not about the design.
 
 ## 4. The engine changes the feature needs (and why nothing can be done without them)
@@ -216,9 +231,22 @@ PR #7's custodian cannot work on its own: the collateral cannot leave the margin
 | liquidator | `unwind` before seizure in `liquidate` AND `liquidateFunded` (Avalanche's route); `initializeRangeCustodian`; 1 slot from the gap | 18,739 B (5,837 spare; original 18,121) |
 | close adapter v2 | immutable `rangeCustodian`; `closeFor` unwinds an active order BEFORE it computes the minimum output | 5,089 B (original 4,848) |
 | **order registry (new in this list)** | `initializeV2(adapter)`, reinitializer 2, proxy admin only: the live registry has no adapter setter and adapter v1's immutables cannot change; storage untouched | 6,957 B (original 6,604) |
-| custodian (new contract) | the product; fee split removed; `unwind` admits the executor | **22,649 B, 1,927 B spare** (was 24,236 with 340 spare) |
+| custodian (new contract) | the product; fee split removed; presets 1 to 3 stored disabled; `unwind` admits the executor | **21,775 B, 2,801 B spare** (22,649 before presets 1 to 3 were stored disabled; 24,236 with the fee split) |
+| custodian stub (new contract) | inherits the custodian; `createRangeOrder`, `setPreset`, `setUnwinders` revert | **16,469 B, 8,107 B spare** |
 
-**Storage layout diff, old against new, per live proxy** (compiled with `--extra-output storageLayout`, old = the committed originals, new = the copies; output saved in `/Users/joshua/Peridot/.scratch/range-tp-run6/storage-layout-diff.txt`): no variable moved or changed type. The only entries that differ are the `__gap` array (its start slot moves up and its length shrinks by the same amount, so its end slot is unchanged) and the new variables inside it: executor slot 25 `rangeCustodian` (gap 25+39 to 26+38, end 64); risk engine slot 8 `rangeCustodian`, slot 9 `pendingRangeCustodian` (20 bytes) with `pendingRangeCustodianEta` (offset 20) (gap 8+40 to 10+38, end 48); liquidator slot 22 `rangeCustodian` (gap 22+40 to 23+39, end 62); registry: identical. On the live proxies those slots must be zero before the upgrade (asserted by `RangeUpgradeRehearsal6.test_00` on the live state, not run; on the mirror they read zero).
+**Storage layout comparison (`tools/layout-compare.py`, run offline 1 Dec; full table with every slot, offset and type in `/Users/joshua/Peridot/.scratch/range-tp-run6/layout-compare-offline.txt`; `rehearsal6.sh` prints it in the user's log and summary and FAILS with exit 44 on a changed slot; its `--live` mode also proves old source = live code with `cast code`, which the offline run could not do).** Result, per proxy:
+
+| proxy | existing variables | new variables (inside the old gap) | gap | verdict |
+|---|---|---|---|---|
+| executor | 11 `same` (slots 0 to 9 and 24 `orderExecutor`) | slot 25 `rangeCustodian` | 25 + 39 to 26 + 38, end 64 both: GAP SHIFTED | pass |
+| risk engine | 8 `same` (slots 0 to 7) | slot 8 `rangeCustodian`, slot 9 `pendingRangeCustodian`, slot 9 offset 20 `pendingRangeCustodianEta` | 8 + 40 to 10 + 38, end 48 both: GAP SHIFTED | pass |
+| liquidator | 8 `same` (slots 0 to 7) | slot 22 `rangeCustodian` | 22 + 40 to 23 + 39, end 62 both: GAP SHIFTED | pass |
+| order registry | 7 `same` (slots 0 to 5; admin and paused share slot 1) | none | 6 + 44 both, end 50: same | pass |
+| custodian against its stub | 19 `same` (slots 0 to 18) | none | 19 + 28 both, end 47: same | pass |
+
+`CHANGED` or `REMOVED` rows: none anywhere. The self-test (`tools/layout-compare-selftest.py`) proves the tool exits non-zero for a moved slot, a changed type, a removed variable, a new variable outside the gap and a moved gap end.
+
+**Storage layout diff, old against new, per live proxy (the first version of this comparison, 30 Nov)** (compiled with `--extra-output storageLayout`, old = the committed originals, new = the copies; output saved in `/Users/joshua/Peridot/.scratch/range-tp-run6/storage-layout-diff.txt`): no variable moved or changed type. The only entries that differ are the `__gap` array (its start slot moves up and its length shrinks by the same amount, so its end slot is unchanged) and the new variables inside it: executor slot 25 `rangeCustodian` (gap 25+39 to 26+38, end 64); risk engine slot 8 `rangeCustodian`, slot 9 `pendingRangeCustodian` (20 bytes) with `pendingRangeCustodianEta` (offset 20) (gap 8+40 to 10+38, end 48); liquidator slot 22 `rangeCustodian` (gap 22+40 to 23+39, end 62); registry: identical. On the live proxies those slots must be zero before the upgrade (asserted by `RangeUpgradeRehearsal6.test_00` on the live state, not run; on the mirror they read zero).
 
 **The real-flow slot diff** (`test_11`, on the mirror): after the five ceremony transactions, of the first 96 slots of each proxy exactly these changed: executor slot 24 (`orderExecutor`, adapter v1 to adapter v2, deliberate) and slot 25 (`rangeCustodian`); risk engine slot 8; liquidator slot 22; registry slot 0 (`adapter`, deliberate). Nothing else, and every pre-upgrade position and order record was byte-identical afterwards (`_readBacks`).
 
@@ -286,6 +314,14 @@ What is implemented (`range-tp-keeper/src/wake.ts`, `config.wake`, `main.ts`; 16
 * **MEV and ordering.** Nothing here orders the keeper's transaction ahead of anyone else's.
 
 
+### 6.2 The host: the order keeper's Droplet, its own wallet (decision 9, 1 Dec 2026)
+
+* **Files.** `range-tp-keeper/deploy/range-keeper-host.sh` (modelled on `order-keeper/deploy/orderkeeper-host.sh`: `bootstrap <ip>` builds the image on the Droplet, mounts the volume, generates the keystore ON the Droplet if absent with the password only in `/etc/pilot/rangekeeper.env` (root 600), prints ONLY the address and the funding command template; `stage <ip> <host.json> <custodian>` writes the config with the custodian filled in, puts the endpoint into the env file through a pipe, installs the unit WITHOUT enabling or starting it; `plan` prints what would run), `deploy/pilot-range-keeper.service.example` (the unit `pilot-range-keeper`, its own volume `/mnt/pilot_rangekeeper_data`, env file `/etc/pilot/rangekeeper.env`), `Dockerfile`, `tsconfig.build.json` (`npm run build:prod`), `config/host.json` (the custodian address is the ONLY placeholder; the zero address is refused).
+* **Config values.** `alerts.prefix` `[Avalanche]` (new key; the console sink writes it before every line), explicit gas ceiling `limits.maxGasLimit` 4,000,000 on estimate x 1.3 (new: above it nothing is sent, a warning is raised, the position cools down), fee cap 60 gwei, 20 s backstop, wake-up `block` (2 s poll, 1.5 s gap; `ws` through `AVALANCHE_MAINNET_WS_URL`), the finalisation sends at most 3 per step.
+* **Prefund floor (new in the keeper).** Before every send the keeper requires a balance of at least max(`minGasWei` 0.04 AVAX, gas limit x the max fee it will pay): a node refuses a transaction whose gas limit times max fee the account cannot cover. With a 2.4 million gas limit at the 60 gwei cap that is 0.144 AVAX. Below it: nothing is sent, a crit alert.
+* **Tested** with a stub `ssh` (no Droplet, no network): `bash -n` under bash 3.2.57, plan mode makes no `ssh` call, the zero-address or malformed custodian is refused, the endpoint never appears in an `ssh` argument or in the script's output and travels on stdin, the pushed config has the custodian and no placeholder, nothing is enabled or started (18 checks, `deploy/test-host-script.sh`). **Never run against the Droplet;** the data volume `pilot-rangekeeper-data` must be created and attached first.
+* **Funding: 1.6 AVAX.** Gas per send at most 1.85 million (3 rungs in one transaction; highest measured), 30 sends in 30 days (about 10 orders of the USD 200 cap, up to 3 stage-sends each), fee 25 gwei (three times the 7.5 gwei base fee at block 101,908,648): 30 x 1.85M x 25 gwei = 1.39 AVAX; plus the 0.144 AVAX prefund floor that must stay in the wallet; 1.53, rounded up to 1.6. At 7.5 gwei the same use costs 0.42 AVAX. Template: `cast send <ADDRESS> --value 1.6ether --ledger --from 0x064eFE76812F5f18Bd1aA9708739Fb33C810B2dD`.
+
 ## 7. What the fork tests prove, and what they do not
 
 **What they prove**
@@ -321,10 +357,12 @@ What is implemented (`range-tp-keeper/src/wake.ts`, `config.wake`, `main.ts`; 16
 * **The T3 to T4 window of the ceremony:** order executions revert (the order stays open) for about the time of one Ledger confirmation. Nothing can be lost; a stop-loss that triggers inside the window executes after it.
 * **Resolved by decision 2: the ladder's orphan defect.** After rung 1 of a ladder repays the debt the position is ACTIVE and debt-free while rungs 2 and 3 still hold its WAVAX. In the first version a risk-engine guard refused the owner's exit and close while rungs remained and the owner had to cancel first. Now every close and exit unwinds first; the guard remains as the assertion of section 1.
 * **Fee recipients, reserve deposits and the fee split no longer exist** (decision 1).
+* **The stub is a fence, not a repair** (section 1, decision 7): it stops new orders and admin reach; a bug in `unwind` or `finalize` stays. And it makes no promise about the custodian's availability: if the custodian proxy itself reverted for a reason outside its code (a broken position manager), the stub reverts too.
+* **Custodian size now 21,775 B**; stub 16,469 B; executor unchanged 24,211 B (365 spare).
 * **Oracle mocked in every old-suite test.** See section 7.
 
 
-## 9. The questions of the first version, as answered (30 Nov 2026) and what is still open
+## 9. The questions of the first version, as answered (30 Nov and 1 Dec 2026) and what is still open
 
 1. **70/20/10:** the ladder (preset 4). The fee split is removed. Answered.
 2. **Engine changes in the production ceremony:** yes, as its own ceremony after the tester window, prepared not signed. The list grew by one contract: the order registry (it has no adapter setter), section 4. Answered.
@@ -335,12 +373,18 @@ What is implemented (`range-tp-keeper/src/wake.ts`, `config.wake`, `main.ts`; 16
 7. **Keeper host and wallet**, fee cap (60 gwei default), poll interval (20 s backstop, wake-up mode `block` or `ws`): still open; nothing is provisioned. Without the keeper nothing is finalised.
 8. **Registry V2** (a take-profit order refused while a range order is active): not ported; the registry upgrade of the ceremony only carries `initializeV2` (the adapter re-point). Open.
 9. **xPHAR:** unchanged: the owner exits it from his own wallet. Open.
-10. **New:** preset 4 only at launch? a stub custodian as a safety net? raise the order keeper's `gasPerExecution`? (ceremony DRAFT section 10.)
+10. **The four questions of 30 Nov, answered by the user on 1 Dec 2026 (final):** (a) **preset 4 only at launch: yes** (decision 6); (b) **a stub custodian: yes** (decision 7); (c) **the range keeper runs on the order keeper's Droplet with its own new hot wallet** (decision 9, section 6.2), and the order keeper's `gasPerExecution` becomes **3,500,000**; (d) **the T3 to T4 window (order executions revert) is acceptable outside the tester window, with the zero-open-positions-and-orders gate right before T3** (decision 8).
+
+Still open: rung 1's equity paid out at once (item 3), registry V2 (item 8), the percentage of PHAR (item 5), the date, the final commit and a pinned rehearsal 6 run (ceremony DRAFT section 3).
 
 
 ## 10. Rehearsal 6: the real upgrade on a fork of current mainnet
 
-**Status: NOT RUN on live state.** The assistant had no keyed endpoint (`AVALANCHE_MAINNET_RPC_URL` was not set in its shell). One latest-block fork was tried through the public Avalanche endpoint at **block 101,804,375** (30 Nov 2026, timestamp 1,796,042,132; head minus 3): the first test, `test_00`, failed with `HTTP error 429 ... error code: 1015` (Cloudflare) while reading storage, and forking was stopped as instructed. That failure is the only live-fork evidence there is; its URL-redacted log is `/Users/joshua/Peridot/.scratch/range-tp-run6/run6-20261130T123536Z.log`.
+**Status: RUN ON LIVE STATE by the user on 1 Dec 2026: 17 of 17 passed.** Fork block **101,908,648** (timestamp 1,796,136,980; head minus 3), logs `/Users/joshua/Peridot/.scratch/range-tp-run6/run6-20261201T145624Z.log` and `.summary.txt` (an earlier log of the same day, `run6-20261201T080005Z`, is also there). One number from it: `createRangeOrder` with 3 rungs on the live stack used **1,861,354 gas** (offline mirror: 1,841,197 at the old pin; the live stack at the same block, re-run offline: 1,859,519). The upgrade, the pre-upgrade position and orders, the new range-order flows, the storage-slot diff, the read-backs and the rollback passed on the live contracts' own storage at that block.
+
+History: on 30 Nov the assistant, without a keyed endpoint, tried one latest-block fork through the public endpoint at block 101,804,375: `test_00` failed with `HTTP error 429 ... error code: 1015` (Cloudflare), forking was stopped, and the offline mirror below was built instead (log `run6-20261130T123536Z.log`).
+
+**After that run, 3 tests and a stage-0 change were added (the suite is now 20):** `test_15` (only the ladder is offered), `test_16` (the gate), `test_42` (the stub rollback), and `test_05` now also deploys and verifies the stub. They passed **offline from that same block's cached state** (a copy of the cache, a local mock RPC: 20 of 20); the user's next run of the command below is the live confirmation, and it now also prints and enforces the storage-layout table.
 
 **The one-line command for the user, in his own terminal** (where the variable is set; one fork job at a time):
 
@@ -348,7 +392,7 @@ What is implemented (`range-tp-keeper/src/wake.ts`, `config.wake`, `main.ts`; 16
 cd /Users/joshua/Peridot/peridot-contracts-2-5/contracts/range-tp && ./rehearsal6.sh; echo "exit=$?"
 ```
 
-It picks the block itself (head minus 3), records it in the log, takes `/tmp/pilot-fork.lock`, redacts every URL and provider host before anything reaches the log, writes `/Users/joshua/Peridot/.scratch/range-tp-run6/run6-<UTC>.log` and `.summary.txt`, and exits 42 on a rate limit. To choose a block: `REHEARSAL6_BLOCK=<n> ./rehearsal6.sh`. To run one test: `REHEARSAL6_MATCH=test_20 ./rehearsal6.sh`. Expected: 17 tests, 0 failed. The first run on a new block fills Foundry's RPC cache and makes many requests; use an endpoint that allows it.
+It picks the block itself (head minus 3), records it in the log, takes `/tmp/pilot-fork.lock`, redacts every URL and provider host before anything reaches the log, writes `/Users/joshua/Peridot/.scratch/range-tp-run6/run6-<UTC>.log` and `.summary.txt`, and exits 42 on a rate limit. To choose a block: `REHEARSAL6_BLOCK=<n> ./rehearsal6.sh`. To run one test: `REHEARSAL6_MATCH=test_20 ./rehearsal6.sh`. Expected: 20 tests, 0 failed (preceded by the storage-layout table; exit 44 and `STORAGE LAYOUT CHECK FAILED` if an existing slot changed). The first run on a new block fills Foundry's RPC cache and makes many requests; use an endpoint that allows it.
 
 **What it executes** (`RangeUpgradeScenarios.sol` through `RangeUpgradeRehearsal6.t.sol`): on the LIVE stack (addresses of `avalanche-pilot-addresses.json`, checked against the chain in `test_00`: `riskEngine.oracle()` = `quoter.oracle()` = `adapter.oracle()` = `0x7BAB...`, the controller's `oracle()` = the wrapper `0x9395...`, the four implementations, the ProxyAdmin owners, `_initialized` 2 / 1 / 1 / 1, the new slots zero), the Ledger and a throwaway deployer impersonated (fork only):
 
@@ -363,7 +407,9 @@ It picks the block itself (head minus 3), records it in the log, takes `/tmp/pil
 | `test_20` | (i) a position opened BEFORE the upgrade with the real feeds, closed AFTER it: identical equity to the same close on the old stack at the same block |
 | `test_21` | (ii) a stop-loss and a take-profit created BEFORE the upgrade (with triggers already crossed, executable at once with the real feed): executed AFTER it through the real registry and adapter v2; the sibling cancelled; same equity as on the old stack |
 | `test_30` to `test_34` | (iii) a new position and preset 4 order after the upgrade: finalize (feeds mocked to the pool), unwind then close, owner close with the ladder in place, a stop-loss order with the ladder in place, a liquidation by the live funded operator op1 (feeds mocked) |
-| `test_40`, `test_41` | rollback of the four implementations with no active order; the preset brake |
+| `test_15` | only preset 4 is offered: presets 1 to 3 are stored disabled and refuse an order |
+| `test_16` | the zero-open gate: counts open positions and open orders, reports stale orders, passes after the sweep |
+| `test_40` to `test_42` | rollback of the four implementations with no active order; the preset brake; the stub rollback of the custodian proxy |
 | `_readBacks` | (iv) the equalities the lead turns into the ceremony's read-back commands (commands file section D) |
 
 **What was run instead (offline mirror, section 3.0):** the same scenario code (`RangeUpgradeMirrorFork`, 14 tests) on the old-pin fixture with an un-upgraded stack deployed by the real script: all 14 pass. They differ from the live run in the addresses, the 9 Nov market and the feeds (mocked from the start to the real value). They prove the sequence, the dormant states, the window, the slot diff, the one-shot initializers, that a position and orders created before the upgrade close and execute after it with identical equity, the new range-order flows on top of an upgraded stack, and the rollback.
@@ -371,7 +417,7 @@ It picks the block itself (head minus 3), records it in the log, takes `/tmp/pil
 **Fork block recorded for the one live attempt: 101,804,375 (429 at `test_00`). The mirror's block is 99,859,291.**
 
 
-## 11. Contract size table (runtime bytes, EIP-170 limit 24,576; profile `debt_accounting`; measured 30 Nov 2026)
+## 11. Contract size table (runtime bytes, EIP-170 limit 24,576; profile `debt_accounting`; measured 30 Nov and 1 Dec 2026)
 
 | contract | original (committed, = live code) | new | spare | note |
 |---|---|---|---|---|
@@ -380,7 +426,8 @@ It picks the block itself (head minus 3), records it in the log, takes `/tmp/pil
 | liquidator | 18,121 | 18,739 | 5,837 | |
 | order registry | 6,604 | 6,957 | 17,619 | `initializeV2` |
 | close adapter | 4,848 | 5,089 | 19,487 | adapter v2 |
-| custodian | none | **22,649** | 1,927 | was 24,236 / 340 with the fee split |
+| custodian | none | **21,775** | 2,801 | was 24,236 / 340 with the fee split; 22,649 / 1,927 before presets 1 to 3 were stored disabled |
+| custodian stub | none | **16,469** | 8,107 | rollback target, not active |
 
 
 ## 12. Proposed frontend text (best-effort take-profit)
@@ -389,7 +436,7 @@ It picks the block itself (head minus 3), records it in the log, takes `/tmp/pil
 
 **Short text:** Your WAVAX is placed in price bands above today's price. As the market trades up through a band, the WAVAX in it turns into USDC. A keeper then finalises the band: your loan is repaid first and you receive what is left. This is best effort, not a guaranteed sale.
 
-**The ladder (the recommended setting):** 70 % of the position is placed at about +1 % above today's price, 20 % at about +3 % and 10 % at about +5 %. Each band is about 2 % wide. A band that the market has only partly crossed holds a mix of WAVAX and USDC.
+**The ladder (the only setting offered at launch; presets 1 to 3, single bands, are disabled):** 70 % of the position is placed at about +1 % above today's price, 20 % at about +3 % and 10 % at about +5 %. Each band is about 2 % wide. A band that the market has only partly crossed holds a mix of WAVAX and USDC.
 
 **What can happen, said plainly:**
 - *The market crosses a band and stays above it.* The keeper finalises it within seconds to a minute. Your loan is repaid from the USDC first. When every band is finalised the position closes and the rest comes to you; while bands remain the position stays open and the part already sold is kept as collateral.

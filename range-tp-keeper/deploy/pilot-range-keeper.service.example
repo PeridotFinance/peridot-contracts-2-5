@@ -1,0 +1,18 @@
+# TEMPLATE. Installed (NOT enabled, NOT started) by `range-tp-keeper/deploy/range-keeper-host.sh stage`. Same shape as the order keeper's unit, as its OWN unit
+# on the same Droplet: its own volume at /mnt/pilot_rangekeeper_data, its own keystore, its own env file.
+# /etc/pilot/rangekeeper.env (root, mode 600) holds AVALANCHE_MAINNET_RPC_URL= and RANGE_KEEPER_KEYSTORE_PASSWORD= (and AVALANCHE_MAINNET_WS_URL= if wake.mode is "ws").
+# Starting is a separate, explicit step that lets the process sign:   ssh root@<ip> systemctl enable --now pilot-range-keeper
+[Unit]
+Description=pilot range take-profit keeper
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Restart=always
+RestartSec=10
+ExecStartPre=-/usr/bin/docker rm -f range-keeper
+ExecStart=/usr/bin/docker run --name range-keeper --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --env-file /etc/pilot/rangekeeper.env -e RANGE_KEEPER_CONFIG=/data/config/host.json -v /mnt/pilot_rangekeeper_data:/data pilot-range-keeper:local run
+ExecStop=/usr/bin/docker stop -t 60 range-keeper
+
+[Install]
+WantedBy=multi-user.target

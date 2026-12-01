@@ -1,0 +1,30 @@
+{
+  "chainId": 43114,
+  "custodian": "0x0000000000000000000000000000000000000000",
+  "rpcEnv": "AVALANCHE_MAINNET_RPC_URL",
+  "keystore": {
+    "path": "/data/keystore/range-keeper.json",
+    "passwordEnv": "RANGE_KEEPER_KEYSTORE_PASSWORD"
+  },
+  "statePath": "/data/state/range-keeper-state.json",
+  "pollSeconds": 20,
+  "maxFeeGwei": 60,
+  "logChunkBlocks": 100,
+  "logMinIntervalMs": 300,
+  "limits": {
+    "minGasWei": "40000000000000000",
+    "maxSendsPerStep": 3,
+    "cooldownSeconds": 300,
+    "gasMarginPct": 130,
+    "maxReadsPerStep": 200,
+    "maxGasLimit": 4000000
+  },
+  "alerts": {
+    "prefix": "[Avalanche]"
+  },
+  "wake": {
+    "mode": "block",
+    "blockPollMs": 2000,
+    "minGapMs": 1500
+  }
+}

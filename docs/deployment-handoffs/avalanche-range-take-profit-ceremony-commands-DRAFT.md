@@ -1,6 +1,6 @@
 # Range take-profit ceremony: the exact commands (DRAFT, date to be set after the tester window). Run in order. Ledger = 0x064eFE76812F5f18Bd1aA9708739Fb33C810B2dD
 
-**DRAFT. Nothing here has been run on a real network.** The Ledger is the signer of every transaction in sections D and F; the throwaway deployer signs section B; the user runs every command in his own terminal (where `AVALANCHE_MAINNET_RPC_URL` is set). The design, the gates and the safe-state table are in `avalanche-range-take-profit-ceremony-DRAFT.md`. Values marked **TO BE FILLED** exist only after the final source is committed and deployed.
+**DRAFT. Nothing here has been run on a real network.** The Ledger is the signer of every transaction in sections D and F; the throwaway deployer signs section B; the user runs every command in his own terminal (where `AVALANCHE_MAINNET_RPC_URL` is set). The design, the gates and the safe-state table are in `avalanche-range-take-profit-ceremony-DRAFT.md`. Values marked **TO BE FILLED** exist only after the final source is committed and deployed. Decisions of 1 Dec 2026 built in: preset 4 only, the stub, the zero-open gate before T3, `gasPerExecution` 3,500,000, the range keeper on the order keeper's Droplet with its own wallet.
 
 ## Addresses (live, read from chain 30 Nov 2026, block 101,802,665)
 
@@ -13,7 +13,8 @@
 | Order registry proxy / ProxyAdmin / live implementation | `0x4676C8Cf50CEd18683d255faEC4DaA882cbef440` / `0xCd313165f45E47ef4124ab86A314DE9B78c5A068` / `0xA744A226C9C29586Dd949BE5d53f0D0dD503a7D3` |
 | Close adapter v1 (live, stays deployed, unused afterwards) | `0x669715b4fcb5731554fF79C67931DC4f821A9de8` |
 | Oracle the margin stack reads (NOT the controller's wrapper `0x939520DC...`) | `0x7BAB5406Cb4929f9b9492e1b2a43b65BF93AaFC0` |
-| New: custodian implementation / proxy / adapter v2 / four implementations | **TO BE FILLED** (printed by stage B, saved in `contracts/ceremony/range-addresses.env`) |
+| New: custodian implementation / proxy / adapter v2 / four implementations / stub | **TO BE FILLED** (printed by stage B, saved in `contracts/ceremony/range-addresses.env`) |
+| Order keeper and range keeper Droplet | 104.248.42.205 |
 
 Every terminal: `export ETH_RPC_URL="$AVALANCHE_MAINNET_RPC_URL"` (never type the URL into a command). Ledger: Avalanche app open, blind signing ON, compare the calldata printed by each step with the device. If any simulation does not print what is stated, STOP.
 
@@ -36,14 +37,14 @@ git rev-parse HEAD                                                      # MUST e
 cd contracts/range-tp && (find src script -name '*.sol' | LC_ALL=C sort | xargs shasum -a 256) | shasum -a 256     # MUST equal the pinned sources sha256: TO BE FILLED
 forge build --skip test --sizes 2>&1 | grep -E "^\| (RangeTakeProfit|IsolatedMargin(Executor|RiskEngine|Liquidator)Upgradeable \(src|MarginOrderRegistry \(src|AvalancheMarginCloseAdapter \(src)"
 ```
-The sizes must read: custodian 22,649; executor 24,211; risk engine 17,979; liquidator 18,739; registry 6,957; adapter 5,089 (TO BE CONFIRMED on the commit). Any other value: STOP.
+The sizes must read: custodian 21,775; stub 16,469; executor 24,211; risk engine 17,979; liquidator 18,739; registry 6,957; adapter 5,089 (TO BE CONFIRMED on the commit). Any other value: STOP.
 
 A2. Rehearsal 6 on your own endpoint (one fork job at a time; it holds `/tmp/pilot-fork.lock`; it picks the block itself: head minus 3, recorded in the log; exit 42 means a rate limit: STOP and use a better endpoint, do not read the result as a pass):
 ```
 cd /Users/joshua/Peridot/peridot-contracts-2-5/contracts/range-tp
 ./rehearsal6.sh; echo "exit=$?"
 ```
-It writes `/Users/joshua/Peridot/.scratch/range-tp-run6/run6-<UTC time>.log` and `.summary.txt`, with every URL and host redacted. Expected: 17 tests passed, 0 failed (`test_00`, `test_00b`, `test_05` which runs the stage-0 deploy script and its `verify()` against the live chain, `test_10` to `test_14`, `test_20`, `test_21`, `test_30` to `test_34`, `test_40`, `test_41`; the exact count is in the summary). If the log or the terminal shows your endpoint text, the script overwrites it in the log and says so; do not share the raw terminal output. Paste the summary path into the DRAFT (pin "rehearsal 6").
+It writes `/Users/joshua/Peridot/.scratch/range-tp-run6/run6-<UTC time>.log` and `.summary.txt`, with every URL and host redacted. Expected: 20 tests passed, 0 failed (`test_00`, `test_00b`, `test_05` which runs the stage-0 deploy script and its `verify()` against the live chain, `test_10` to `test_16`, `test_20`, `test_21`, `test_30` to `test_34`, `test_40` to `test_42`; the exact count is in the summary). The user's run of 1 Dec had the first 17 (17 of 17, block 101,908,648); `test_15` (preset 4 only), `test_16` (the gate) and `test_42` (the stub) came after and have run offline only. **The run also prints the STORAGE LAYOUT TABLE** of the four proxies, old (the committed originals, proved equal to the live implementations with `cast code`) against new, flagged same / NEW / GAP SHIFTED / CHANGED, and **fails (exit 44, text `STORAGE LAYOUT CHECK FAILED`) if any existing non-gap slot changed**. Read that table once; it is in the log and the summary. If the log or the terminal shows your endpoint text, the script overwrites it in the log and says so; do not share the raw terminal output. Paste the summary path into the DRAFT (pin "rehearsal 6").
 
 A3. Throwaway deployer keystore (the password prompt is hidden; write it down for the session, then it is worthless):
 ```
@@ -68,7 +69,7 @@ B2. Deploy (forge asks for the keystore password):
 ```
 forge script script/DeployRangeStage1.s.sol:DeployRangeStage1 --sender $RANGE_DEPLOYER --account range-deployer --broadcast --slow 2>&1 | tee /Users/joshua/Peridot/.scratch/range-tp-run6/deploy-stage1.log | grep -E "^RANGE_|Error"
 grep '^RANGE_' /Users/joshua/Peridot/.scratch/range-tp-run6/deploy-stage1.log | sed 's/^/export /' > ../ceremony/range-addresses.env     # the log has no RPC URL: forge prints none on success
-cat ../ceremony/range-addresses.env        # RANGE_CUSTODIAN_IMPL RANGE_CUSTODIAN RANGE_ADAPTER_V2 RANGE_EXEC_IMPL RANGE_RISK_IMPL RANGE_LIQ_IMPL RANGE_REG_IMPL: write them into the DRAFT
+cat ../ceremony/range-addresses.env        # RANGE_CUSTODIAN_IMPL RANGE_CUSTODIAN RANGE_ADAPTER_V2 RANGE_EXEC_IMPL RANGE_RISK_IMPL RANGE_LIQ_IMPL RANGE_REG_IMPL RANGE_STUB: write them into the DRAFT
 . ../ceremony/range-addresses.env
 ```
 B3. Verify the deployment, read-only. Every line must print OK:
@@ -76,7 +77,45 @@ B3. Verify the deployment, read-only. Every line must print OK:
 forge script script/DeployRangeStage1.s.sol:DeployRangeStage1 --sig 'verify()' 2>&1 | grep -E "^(OK|FAIL)|Error"
 cast call $EXEC 'nextPositionId()(uint256)' ; cast call $REG 'nextOrderId()(uint256)'          # unchanged
 for p in $EXEC $RISK $LIQ $REG; do cast implementation $p; done                                 # still the four OLD implementations
+cast implementation $RANGE_CUSTODIAN                                                              # = $RANGE_CUSTODIAN_IMPL, NOT $RANGE_STUB
 ```
+
+## B2. Stage H: the order keeper's host config (before the gate; NOT inside the T3 to T4 window)
+`gasPerExecution` 2,200,000 becomes **3,500,000** (the user's number): file `order-keeper/config/host.json`, key `limits.gasPerExecution`. Applied by the user or the lead in the order-keeper repo (this work does not edit it), then:
+```
+cd /Users/joshua/Peridot/peridot-contracts-2-5 && python3 -c "import json;c=json.load(open('order-keeper/config/host.json'));print(c['limits']['gasPerExecution'])"   # 3500000
+export PILOT_SSH_KEY=$HOME/.ssh/peridot-pilot_ed25519
+order-keeper/deploy/orderkeeper-host.sh stage 104.248.42.205 order-keeper/config/host.json     # pushes the config; starts nothing
+ssh -i $PILOT_SSH_KEY root@104.248.42.205 systemctl restart pilot-order-keeper                  # the one explicit restart
+contracts/tools/grant-host-status.sh --only keeper                                              # PASS
+```
+
+## B3. Stage I (part 1): the range keeper host and its own wallet (independent of the custodian address; can be done before stage 0)
+The data volume `pilot-rangekeeper-data` must exist and be attached to the Droplet first (DigitalOcean; the script stops with a message if not). Nothing below starts the keeper.
+```
+cd /Users/joshua/Peridot/peridot-contracts-2-5/range-tp-keeper
+deploy/range-keeper-host.sh plan bootstrap 104.248.42.205        # read the plan first: no ssh, no network
+deploy/range-keeper-host.sh bootstrap 104.248.42.205             # builds the image on the Droplet, mounts the volume, generates the keystore ON the Droplet; prints ONLY the address
+export RANGE_KEEPER=0x<the printed address>
+cast send $RANGE_KEEPER --value 1.6ether --ledger --from $LEDGER --gas-limit 21000        # the funding (derivation: DRAFT section 9b); the Ledger signs
+cast balance $RANGE_KEEPER --ether                                                       # 1.6
+```
+
+## C0. THE GATE: zero open positions and zero open orders, RIGHT BEFORE T3 (hard; write the numbers down; if any is not zero, STOP)
+The script (read-only, exits non-zero on failure; needs the live addresses in the environment through ETH_RPC_URL):
+```
+cd /Users/joshua/Peridot/peridot-contracts-2-5/contracts/range-tp
+forge script script/DeployRangeStage1.s.sol:DeployRangeStage1 --sig 'gateZeroOpen()' 2>&1 | grep -E "^(OK|open positions|scanned)|GATE FAILED|Error"
+# MUST print:  open positions 0, open orders on them 0, stale open orders on finished positions <n> (do not block)   and   OK   gate: zero open positions and zero open orders
+```
+The same with plain `cast` (so that two independent reads agree; position status 1 OPENING, 2 ACTIVE, 3 CLOSING, 4 LIQUIDATING are open, 0, 5 CLOSED, 6 LIQUIDATED are not; order status 1 is OPEN):
+```
+N=$(cast call $EXEC 'nextPositionId()(uint256)'); echo "positions 1..$((N-1))"
+for i in $(seq 1 $((N-1))); do printf 'position %s status ' $i; cast call $EXEC 'positions(uint256)(uint256,address,address,address,address,address,uint256,uint256,uint256,uint16,uint8,uint8)' $i | tail -1; done
+M=$(cast call $REG 'nextOrderId()(uint256)'); echo "orders 1..$((M-1))"
+for i in $(seq 1 $((M-1))); do printf 'order %s: ' $i; cast call $REG 'getOrder(uint256)((uint256,address,uint8,bool,uint256,uint16,uint16,uint64,uint64,uint64,uint8))' $i | tr -d '(),' | awk '{print "position", $1, "status", $NF}'; done
+```
+Every position line must end in 0, 5 or 6. Every order whose status is 1 must belong to a position whose status is 0, 5 or 6 (a STALE order: it executes nothing; cancel it with `cast send $REG 'executeOrder(uint256,bytes)' <id> 0x --from <any funded wallet>` or let the order keeper's sweep do it). Tested in `RangeUpgradeScenarios.test_16` (counts, stale, sweep).
 
 ## C. The five Ledger transactions (each block: simulate, compare, sign, read back)
 For each: the simulation must print `0x` (success, no return value). A revert text means STOP. `--gas-limit` is explicit (an estimate can undershoot when a call swallows a failure).
@@ -150,6 +189,8 @@ cast call $RANGE_CUSTODIAN 'getPreset(uint8)((bool,uint8,int24[3],int24[3],uint1
 CPA=$(cast storage $RANGE_CUSTODIAN 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103 | sed 's/0x000000000000000000000000/0x/')
 cast call $CPA 'owner()(address)'                          # = $LEDGER (the custodian's own ProxyAdmin)
 cast implementation $RANGE_CUSTODIAN                       # = $RANGE_CUSTODIAN_IMPL
+cast call $RANGE_CUSTODIAN 'getPreset(uint8)((bool,uint8,int24[3],int24[3],uint16[3]))' 1     # (false, ...): presets 1, 2, 3 disabled; only the ladder (4) is offered
+cast implementation $RANGE_CUSTODIAN                       # = $RANGE_CUSTODIAN_IMPL (NOT the stub)
 cast call $RANGE_ADAPTER_V2 'rangeCustodian()(address)'    # = $RANGE_CUSTODIAN
 cast call $RANGE_ADAPTER_V2 'oracle()(address)'            # = 0x7BAB5406Cb4929f9b9492e1b2a43b65BF93AaFC0
 cast call $RANGE_ADAPTER_V2 'registry()(address)'          # = $REG
@@ -158,8 +199,17 @@ cast call $EXEC 'nextPositionId()(uint256)' ; cast call $REG 'nextOrderId()(uint
 ```
 Then the first live check, by the user, with a small position and the frontend: open a position of a few USDC at 2x, create a preset 4 order, read `cast call $RANGE_CUSTODIAN 'getOrder(uint256)' <id>`, cancel it (`unwind`), close the position. Nothing else is claimed until this has been done once.
 
-## E. The range keeper (a separate, later job)
-Not part of this session. See `avalanche-range-take-profit.md` section 6 (config `wake` block, the WebSocket variable name). Without it nothing is finalised, and the product must not be offered to anyone else.
+## E. Stage I (part 2): the range keeper, after stage 0 and after T5
+```
+cd /Users/joshua/Peridot/peridot-contracts-2-5/range-tp-keeper
+. ../contracts/ceremony/range-addresses.env
+deploy/range-keeper-host.sh plan stage 104.248.42.205 config/host.json $RANGE_CUSTODIAN
+deploy/range-keeper-host.sh stage 104.248.42.205 config/host.json $RANGE_CUSTODIAN      # needs AVALANCHE_MAINNET_RPC_URL in this shell (piped, never an argument); installs the unit, starts nothing
+# only after T5 and section D:
+ssh -i $PILOT_SSH_KEY root@104.248.42.205 systemctl enable --now pilot-range-keeper
+ssh -i $PILOT_SSH_KEY root@104.248.42.205 "journalctl -u pilot-range-keeper -n 30 --no-pager"      # first lines: no error; with no order it only waits
+```
+Without the keeper nothing is finalised and the product must not be offered to anyone else. Stop it with `systemctl stop pilot-range-keeper` (orders then wait; owners can still cancel, close and be liquidated).
 
 ## F. The brake and the rollback (sections 8.1 and 8.2 of the DRAFT)
 Brake, immediate (Ledger; repeat for ids 1, 2, 3 and 4):
@@ -167,7 +217,18 @@ Brake, immediate (Ledger; repeat for ids 1, 2, 3 and 4):
 cast send --ledger --from $LEDGER $RANGE_CUSTODIAN 'setPreset(uint8,bool,uint8,int24[3],int24[3],uint16[3])' 4 false 0 '[0,0,0]' '[0,0,0]' '[0,0,0]' --gas-limit 200000
 cast call $RANGE_CUSTODIAN 'getPreset(uint8)((bool,uint8,int24[3],int24[3],uint16[3]))' 4        # (false, 0, ...)
 ```
-Preset choice before T5 (section 7 of the DRAFT): the same command for ids 1, 2 and 3 only.
+Presets 1, 2 and 3 are already disabled by the initialiser (section 7 of the DRAFT); to offer one later: `cast send --ledger --from $LEDGER $RANGE_CUSTODIAN 'setPreset(uint8,bool,uint8,int24[3],int24[3],uint16[3])' 1 true 1 '[100,0,0]' '[200,0,0]' '[10000,0,0]'` (distance 100, 300 or 490 for 1, 2, 3).
+
+**The emergency stub (section 8.4 of the DRAFT), the Ledger, immediate:**
+```
+CPA=$(cast storage $RANGE_CUSTODIAN 0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103 | sed 's/0x000000000000000000000000/0x/')
+cast call --from $LEDGER $CPA 'upgradeAndCall(address,address,bytes)' $RANGE_CUSTODIAN $RANGE_STUB 0x
+cast send --ledger --from $LEDGER $CPA 'upgradeAndCall(address,address,bytes)' $RANGE_CUSTODIAN $RANGE_STUB 0x --gas-limit 300000
+cast implementation $RANGE_CUSTODIAN                     # = $RANGE_STUB
+cast call $RANGE_CUSTODIAN 'activeOrders()(uint256)'     # unchanged
+cast call --from 0x000000000000000000000000000000000000dEaD $RANGE_CUSTODIAN 'createRangeOrder(uint256,uint8,uint256)' 1 4 0     # reverts StubOnlyReturnsLiquidity()
+```
+After it, owners can still cancel, close and be liquidated and a keeper can still `finalize`; nothing new can be created and no preset or unwinder can change. To go back, or to repair, upgrade the same ProxyAdmin to the custodian implementation or to a fixed one.
 
 Order of actions: (1) the brake above, (2) read `cast call $RANGE_CUSTODIAN 'activeOrders()(uint256)'`, (3) only when it prints 0, the rollback below. Simulate each with `cast call --from $LEDGER ...` first. The initializers are used up (`_initialized` stays 3 / 2 / 2 / 2 after a rollback), so a later re-upgrade to a range-aware implementation takes EMPTY init data (`0x`) and keeps the old storage; the custodian address stored in the executor and the liquidator cannot be changed without a new implementation, and the registry and executor keep pointing at adapter v2.
 ```
