@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-03T14:37:16Z",
+  "chainId": 43114,
+  "block": 102095629,
+  "prices": {
+    "pharUsd": 0.03027493,
+    "avaxUsd": 6.23397,
+    "usdcUsd": 0.999811
+  },
+  "markets": {
+    "pUSDC": {
+      "address": "0x0f7849CD9E54ffb027aacaEec82007cca9470098",
+      "supplyApyPct": 0.0,
+      "borrowApyPct": 2.0201,
+      "totalSupplyUsd": 273.900663,
+      "totalBorrowsUsd": 0.0,
+      "cashUsd": 273.900749,
+      "utilizationPct": 0.0,
+      "borrowCapUsd": 199.962136,
+      "cashFloorUsd": 49.990534,
+      "borrowableNowUsd": 199.962136
+    },
+    "pWAVAX": {
+      "address": "0x12f1F4Fc057a76f473B781ce2Fa88E55ef8581B1",
+      "supplyApyPct": 0.0,
+      "borrowApyPct": 2.0201,
+      "totalSupplyUsd": 7.8052,
+      "totalBorrowsUsd": 0.0,
+      "cashUsd": 7.8052,
+      "utilizationPct": 0.0,
+      "borrowCapUsd": 31.220799,
+      "cashFloorUsd": 0.0,
+      "borrowableNowUsd": 0.0,
+      "collateralOnly": true,
+      "collateralFactorPct": 30.0
+    },
+    "bpPHAR-USDC": {
+      "address": "0x696Cd6f727cD3D35DB22044b12cD2ffB41c6a667",
+      "supplyApyPct": 0.0,
+      "borrowApyPct": 2.0201,
+      "totalSupplyUsd": 0.998554,
+      "totalBorrowsUsd": 0.0,
+      "cashUsd": 0.998554,
+      "utilizationPct": 0.0,
+      "borrowCapUsd": 1e-06,
+      "cashFloorUsd": 0.0,
+      "borrowableNowUsd": 0.0,
+      "collateralFactorPct": 50.0,
+      "borrowable": false,
+      "underlyingVault": "0x278B1b625C74B1926C5F989ddE601f3C5Ba27f7D",
+      "vaultTvlUsd": 16.975431
+    }
+  },
+  "vaults": {
+    "dlmmUsdcUsdt": {
+      "address": "0x278B1b625C74B1926C5F989ddE601f3C5Ba27f7D",
+      "tvlUsd": 16.975431,
+      "depositCapUsd": 199.962136,
+      "roomUsd": 182.986705,
+      "sharePrice": 0.998743824,
+      "feesApyPct": null,
+      "pharAprPct": 0.3971,
+      "pharCountsAsUserYield": false,
+      "userApyPct": null,
+      "windowDays": 16.9746,
+      "notes": "window 17.0 days from the first deposit, 16 Nov 2026 15:13 UTC; short window (17.0 d < 30 d): annualised figures are extrapolations, not promises; share price changed -0.126 % since launch, inside the +-0.20 % NAV noise band: no fee income is distinguishable, fees APY not published; share price is an oracle-marked NAV (two Chainlink feeds) and moves by about 0.1 to 0.2 % between reads: over a short window it is noise, not income; the vault's price band is out of range now: no fees and no PHAR accrue until a re-centre; PHAR earned over the window 0.103624 (USD 0.0031 at 0.03027); claimed-or-pending, NOT yet user yield: the distributor is not live; pharCountsAsUserYield is false: userApyPct is the fees part only"
+    },
+    "savaxWavax": {
+      "address": "0xe9a53f0077f9cf767a95Ce75Da483E906eE190E8",
+      "tvlUsd": 18.595262,
+      "depositCapUsd": 156.103997,
+      "roomUsd": 137.508735,
+      "sharePrice": 1.011683913,
+      "feesApyPct": 4.1162,
+      "pharAprPct": 0.7614,
+      "pharCountsAsUserYield": false,
+      "userApyPct": 4.1162,
+      "windowDays": 24.0204,
+      "notes": "window 24.0 days from the R3 live and seed deposited, 9 Nov 2026 14:07 UTC; short window (24.0 d < 30 d): annualised figures are extrapolations, not promises; share price is in WAVAX; the sAVAX half of the position appreciates with the staking rate, which is part of this figure and is not trading fee income; 0.947350 PHAR already sat in the vault at the anchor (accrued before launch) and is excluded; PHAR earned over the window 0.307342 (USD 0.0093 at 0.03027); claimed-or-pending, NOT yet user yield: the distributor is not live; pharCountsAsUserYield is false: userApyPct is the fees part only"
+    }
+  },
+  "notes": [
+    "PHAR price source: DefiLlama coins API (primary), PHAR/WAVAX legacy vAMM mid times the protocol AVAX price (cross-check)",
+    "rates are per-block rates compounded daily over 365 days (Compound convention) with the interest rate model's blocksPerYear; supply APY is 0 while nothing is borrowed",
+    "percentages are numbers (7.5 means 7.5 %); USD values are plain numbers; vault sharePrice is in units of the vault's deposit asset (USDC or WAVAX) per share",
+    "pilot: caps and balances are tiny; yield figures are measured since launch on a few dollars and are not a forecast"
+  ]
+}

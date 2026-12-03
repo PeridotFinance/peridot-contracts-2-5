@@ -1,0 +1,20 @@
+[Unit]
+Description=Peridot Avalanche public data: build the JSON from chain reads and upload it to Spaces (avalanche/public-data.json)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/pilot/public-data.env
+ExecStart=/usr/local/sbin/peridot-public-data
+TimeoutStartSec=600
+# read-only chain reads and one HTTPS upload; the Spaces key files are root:root 600 under /etc/pilot
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/peridot-public
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+LockPersonality=true
