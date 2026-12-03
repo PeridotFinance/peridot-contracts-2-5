@@ -1,0 +1,11 @@
+[Unit]
+Description=Peridot Avalanche public data, daily at 00:15 UTC
+
+[Timer]
+OnCalendar=*-*-* 00:15:00 UTC
+Persistent=true
+AccuracySec=30s
+Unit=peridot-public-data.service
+
+[Install]
+WantedBy=timers.target
